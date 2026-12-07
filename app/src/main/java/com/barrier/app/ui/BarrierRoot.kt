@@ -1,5 +1,6 @@
 package com.barrier.app.ui
 
+import android.os.Build
 import android.widget.Toast
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -44,6 +45,7 @@ import com.barrier.app.util.formatDurationShort
 import com.barrier.app.util.isAccessibilityEnabled
 import com.barrier.app.util.isIgnoringBatteryOptimizations
 import com.barrier.app.util.openAccessibilitySettings
+import com.barrier.app.util.openAppDetails
 import com.barrier.app.util.requestIgnoreBatteryOptimizations
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -94,6 +96,15 @@ fun BarrierRoot() {
     var pickerOpen by remember { mutableStateOf(false) }
     var editorOpen by remember { mutableStateOf(false) }
     var editorInitial by remember { mutableStateOf<Schedule?>(null) }
+    var accessHelp by rememberSaveable { mutableStateOf(false) }
+
+    fun requestAccessibility() {
+        if (!accessibilityOn && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            accessHelp = true
+        } else {
+            openAccessibilitySettings(context)
+        }
+    }
 
     fun toast(message: String) {
         Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
@@ -113,7 +124,7 @@ fun BarrierRoot() {
                     schedules = schedules,
                     shortsEnabled = shortsEnabled,
                     accessibilityOn = accessibilityOn,
-                    onOpenAccessibility = { openAccessibilitySettings(context) },
+                    onOpenAccessibility = { requestAccessibility() },
                     onTargetClick = { target ->
                         if (target.installed) {
                             sheetTarget = target
@@ -161,7 +172,7 @@ fun BarrierRoot() {
                     batteryUnrestricted = batteryUnrestricted,
                     shortsEnabled = shortsEnabled,
                     aggressiveShorts = aggressiveShorts,
-                    onOpenAccessibility = { openAccessibilitySettings(context) },
+                    onOpenAccessibility = { requestAccessibility() },
                     onRequestBattery = { requestIgnoreBatteryOptimizations(context) },
                     onToggleShorts = { BlockStore.setShortsEnabled(it) },
                     onToggleAggressive = { BlockStore.setAggressiveShorts(it) }
@@ -223,6 +234,17 @@ fun BarrierRoot() {
                 BlockStore.addOrUpdateSchedule(schedule)
                 editorOpen = false
                 toast("Расписание сохранено")
+            }
+        )
+    }
+
+    if (accessHelp) {
+        AccessibilityHelpDialog(
+            onDismiss = { accessHelp = false },
+            onOpenAppInfo = { openAppDetails(context) },
+            onOpenAccessibility = {
+                accessHelp = false
+                openAccessibilitySettings(context)
             }
         )
     }

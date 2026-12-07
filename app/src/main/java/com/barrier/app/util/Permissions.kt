@@ -35,10 +35,23 @@ fun isIgnoringBatteryOptimizations(context: Context): Boolean {
 }
 
 fun requestIgnoreBatteryOptimizations(context: Context) {
+    // No special permission is requested: open the system list and let the user
+    // choose "Без ограничений" for Барьер manually.
+    runCatching {
+        context.startActivity(
+            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+    }
+}
+
+/** Opens the system "App info" screen. On Android 13+ the ⋮ menu there has
+ *  "Разрешить ограниченные настройки" for apps installed outside a store. */
+fun openAppDetails(context: Context) {
     runCatching {
         context.startActivity(
             Intent(
-                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                 Uri.parse("package:${context.packageName}")
             ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         )
