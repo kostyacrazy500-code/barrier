@@ -13,6 +13,25 @@ val keystoreProps = Properties().apply {
     }
 }
 
+/**
+ * Signing values are read from environment variables first and only then from
+ * the local, git-ignored keystore.properties. This allows CI or a shared
+ * machine to keep passwords out of the project directory entirely.
+ */
+fun signingValue(property: String, env: String): String? =
+    System.getenv(env)?.takeIf { it.isNotBlank() }
+        ?: keystoreProps.getProperty(property)?.takeIf { it.isNotBlank() }
+
+val storeFilePath = signingValue("storeFile", "BARRIER_STORE_FILE")
+val storeFilePassword = signingValue("storePassword", "BARRIER_STORE_PASSWORD")
+val keyAliasValue = signingValue("keyAlias", "BARRIER_KEY_ALIAS")
+val keyPasswordValue = signingValue("keyPassword", "BARRIER_KEY_PASSWORD")
+val releaseSigningReady = storeFilePath != null &&
+    storeFilePassword != null &&
+    keyAliasValue != null &&
+    keyPasswordValue != null &&
+    rootProject.file(storeFilePath).exists()
+
 android {
     namespace = "com.barrier.app"
     compileSdk = 34
@@ -21,25 +40,32 @@ android {
         applicationId = "com.barrier.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2"
     }
 
     signingConfigs {
-        create("release") {
-            if (keystorePropsFile.exists()) {
-                storeFile = rootProject.file(keystoreProps.getProperty("storeFile"))
-                storePassword = keystoreProps.getProperty("storePassword")
-                keyAlias = keystoreProps.getProperty("keyAlias")
-                keyPassword = keystoreProps.getProperty("keyPassword")
+        if (releaseSigningReady) {
+            create("release") {
+                storeFile = rootProject.file(storeFilePath!!)
+                storePassword = storeFilePassword
+                keyAlias = keyAliasValue
+                keyPassword = keyPasswordValue
             }
         }
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
-            signingConfig = if (keystorePropsFile.exists()) {
+            // Shrinking and obfuscation make the release APK smaller and
+            // remove unused code that would otherwise be shipped to users.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+            signingConfig = if (releaseSigningReady) {
                 signingConfigs.getByName("release")
             } else {
                 signingConfigs.getByName("debug")

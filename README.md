@@ -16,7 +16,7 @@ app/build/outputs/apk/release/app-release.apk
 2. Откройте APK и разрешите установку из этого источника, если Android попросит.
 3. Запустите «Барьер».
 
-> Если раньше уже была установлена версия 1.0 (с отладочной подписью), сначала удалите её. Версия 1.1 подписана обычным ключом разработчика, и Android не позволит обновить приложение поверх другой подписи.
+> **Если раньше была установлена версия 1.0 или 1.1, сначала удалите её.** Начиная с 1.2 приложение подписано новым ключом разработчика, и Android не позволит обновить его поверх другой подписи. Версии 1.0 и 1.1 остаются в папке `versions` и в GitHub Releases.
 
 ## Первый запуск
 
@@ -115,4 +115,4 @@ app/src/main/java/com/barrier/app/
 - Блокировка приложений: `AccessibilityService` отслеживает смену активного окна и показывает полноэкранный `TYPE_ACCESSIBILITY_OVERLAY`.
 - Shorts: поиск характерных view-id плеера Shorts (`reel_watch_fragment_root`, `reel_recycler`, `reel_player_page_container` и др.) и автоматическое нажатие «Назад».
 - Расписания: повторяющиеся недельные окна, хранятся в `SharedPreferences` в JSON.
-- Подпись release-сборки: собственный ключ `keystore/barrier-release.jks` (не отладочный). Параметры ключа лежат в `keystore.properties` и не публикуются.
+- Подпись release-сборки: собственный ключ `keystore/barrier-release.jks` (не отладочный). Параметры ключа лежат в `keystore.properties` и не публикуются. Для CI можно задать `BARRIER_STORE_FILE`, `BARRIER_STORE_PASSWORD`, `BARRIER_KEY_ALIAS`, `BARRIER_KEY_PASSWORD` — переменные окружения имеют приоритет. Шаблон без секретов: `keystore.properties.example`.

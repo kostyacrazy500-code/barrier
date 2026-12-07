@@ -92,7 +92,6 @@ class BlockAccessibilityService : AccessibilityService() {
         launcherPkg = resolveLauncher()
         handler.removeCallbacks(periodic)
         handler.postDelayed(periodic, 10_000)
-        instance = this
 
         handler.postDelayed({
             val root = rootInActiveWindow ?: return@postDelayed
@@ -377,15 +376,10 @@ class BlockAccessibilityService : AccessibilityService() {
         handler.removeCallbacksAndMessages(null)
         if (::overlay.isInitialized) overlay.hide()
         hideShortsNotice()
-        instance = null
         super.onDestroy()
     }
 
     companion object {
-        @Volatile
-        var instance: BlockAccessibilityService? = null
-            private set
-
         private val STRONG_SHORTS_IDS = setOf(
             "reel_watch_fragment_root",
             "reel_recycler",
