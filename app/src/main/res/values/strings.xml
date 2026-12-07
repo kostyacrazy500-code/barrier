@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Барьер</string>
+    <string name="service_label">Барьер — блокировка приложений</string>
+    <string name="accessibility_summary">Блокирует выбранные приложения и Shorts в YouTube</string>
+    <string name="accessibility_description">Барьер использует службу специальных возможностей, чтобы видеть, какое приложение открыто, и показывать экран блокировки. Данные никуда не передаются и остаются на устройстве.</string>
+</resources>

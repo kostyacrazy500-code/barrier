@@ -1,0 +1,404 @@
+package com.barrier.app.blocking
+
+import android.accessibilityservice.AccessibilityService
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.PixelFormat
+import android.graphics.Typeface
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import com.barrier.app.data.BlockInfo
+import com.barrier.app.data.BlockStore
+import com.barrier.app.data.Presets
+import com.barrier.app.util.formatClock
+
+/**
+ * Watches the foreground app. Blocks selected packages completely and
+ * pushes the user out of YouTube Shorts while leaving normal videos alone.
+ */
+class BlockAccessibilityService : AccessibilityService() {
+
+    private val handler = Handler(Looper.getMainLooper())
+    private lateinit var overlay: BlockOverlay
+
+    private var currentPkg: String? = null
+    private var blockedPkg: String? = null
+    private var launcherPkg: String? = null
+
+    private var lastShortsCheck = 0L
+    private var lastShortsTrigger = 0L
+
+    private var shortsNotice: View? = null
+    private var shortsNoticeHide: Runnable? = null
+
+    private val wm by lazy {
+        getSystemService(Context.WINDOW_SERVICE) as WindowManager
+    }
+
+    private val labelCache = HashMap<String, String>()
+    private val iconCache = HashMap<String, Drawable?>()
+
+    private val ignoredPackages = setOf(
+        "com.android.systemui",
+        "android",
+        "com.android.permissioncontroller",
+        "com.google.android.permissioncontroller",
+        "com.android.packageinstaller",
+        "com.google.android.packageinstaller",
+        "com.google.android.inputmethod.latin",
+        "com.android.inputmethod.latin"
+    )
+
+    private val periodic = object : Runnable {
+        override fun run() {
+            BlockStore.purgeExpired()
+            val shown = blockedPkg
+            if (shown != null && overlay.isShowing && !BlockEngine.isBlocked(shown)) {
+                hideBlock()
+            }
+            // A schedule may start while the user is already inside an app:
+            // window events will not fire, so re-check the foreground app too.
+            val foreground = currentPkg
+            if (foreground != null && foreground != packageName && foreground != launcherPkg) {
+                val info = BlockEngine.blockInfo(foreground)
+                if (info != null) {
+                    if (blockedPkg != info.pkg || !overlay.isShowing) showBlock(info)
+                } else if (overlay.isShowing && shown != null) {
+                    hideBlock()
+                }
+            }
+            handler.postDelayed(this, 10_000)
+        }
+    }
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        BlockStore.init(this)
+        if (!::overlay.isInitialized) overlay = BlockOverlay(this)
+        launcherPkg = resolveLauncher()
+        handler.removeCallbacks(periodic)
+        handler.postDelayed(periodic, 10_000)
+        instance = this
+
+        handler.postDelayed({
+            val root = rootInActiveWindow ?: return@postDelayed
+            val pkg = root.packageName?.toString() ?: return@postDelayed
+            handleForeground(pkg, null)
+        }, 800)
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        event ?: return
+        val pkg = event.packageName?.toString() ?: return
+
+        when (event.eventType) {
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
+                handleForeground(pkg, event.className?.toString())
+            }
+            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> {
+                if (currentPkg == Presets.YOUTUBE) maybeCheckShorts()
+            }
+        }
+    }
+
+    private fun handleForeground(pkg: String, className: String?) {
+        if (pkg in ignoredPackages || pkg.contains("inputmethod")) return
+
+        if (pkg == packageName) {
+            // The block overlay itself belongs to this package; only react to the real UI.
+            if (className?.contains("MainActivity") == true) hideBlock()
+            return
+        }
+
+        currentPkg = pkg
+
+        if (pkg == launcherPkg) {
+            hideBlock()
+            hideShortsNotice()
+            return
+        }
+
+        BlockStore.purgeExpired()
+        val info = BlockEngine.blockInfo(pkg)
+        if (info != null) {
+            showBlock(info)
+            return
+        }
+
+        hideBlock()
+        if (pkg == Presets.YOUTUBE) {
+            maybeCheckShorts()
+        } else {
+            hideShortsNotice()
+        }
+    }
+
+    private fun showBlock(info: BlockInfo) {
+        if (blockedPkg == info.pkg && overlay.isShowing) return
+
+        blockedPkg = info.pkg
+        val label = labelFor(info.pkg)
+        hideShortsNotice()
+
+        val title = "Доступ к «$label» закрыт"
+        val subtitle: String
+        val unlockLabel: String
+        val confirmTitle: String
+        val confirmMessage: String
+
+        when (info.kind) {
+            BlockInfo.Kind.MANUAL -> {
+                val until = info.until
+                subtitle = if (until == null) {
+                    "Блокировка действует, пока вы её не отключите"
+                } else {
+                    "До ${formatClock(until)}"
+                }
+                unlockLabel = "Разблокировать"
+                confirmTitle = "Снять блокировку?"
+                confirmMessage =
+                    "Доступ к «$label» снова откроется. Вы сможете заблокировать его снова в любой момент."
+            }
+            BlockInfo.Kind.SCHEDULE -> {
+                val end = info.until?.let { formatClock(it) } ?: ""
+                subtitle = "Расписание «${info.scheduleName ?: "Без названия"}» · до $end"
+                unlockLabel = "Приостановить"
+                confirmTitle = "Приостановить блокировку?"
+                confirmMessage =
+                    "Доступ к «$label» откроется до конца текущего окна расписания. В следующий раз расписание снова включится."
+            }
+        }
+
+        overlay.show(
+            title = title,
+            subtitle = subtitle,
+            until = info.until,
+            unlockLabel = unlockLabel,
+            confirmTitle = confirmTitle,
+            confirmMessage = confirmMessage,
+            icon = iconFor(info.pkg),
+            onUnlock = { performUnlock(info) },
+            onExit = {
+                performGlobalAction(GLOBAL_ACTION_HOME)
+                hideBlock()
+            },
+            onExpired = {
+                BlockStore.purgeExpired()
+                blockedPkg = null
+            }
+        )
+    }
+
+    private fun performUnlock(info: BlockInfo) {
+        val label = labelFor(info.pkg)
+        when (info.kind) {
+            BlockInfo.Kind.MANUAL -> {
+                BlockStore.removeRule(info.pkg)
+                toast("Доступ к «$label» открыт")
+            }
+            BlockInfo.Kind.SCHEDULE -> {
+                val until = info.until ?: (System.currentTimeMillis() + 60_000)
+                info.scheduleId?.let { BlockStore.pauseSchedule(it, until) }
+                toast("Блокировка приостановлена до ${formatClock(until)}")
+            }
+        }
+        hideBlock()
+    }
+
+    private fun hideBlock() {
+        if (::overlay.isInitialized) overlay.hide()
+        blockedPkg = null
+    }
+
+    // ---------------------------------------------------------------- Shorts
+
+    private fun maybeCheckShorts() {
+        if (!BlockStore.shortsEnabled.value) return
+        if (::overlay.isInitialized && overlay.isShowing) return
+
+        val now = SystemClock.uptimeMillis()
+        if (now - lastShortsCheck < 450) return
+        lastShortsCheck = now
+
+        val root = rootInActiveWindow ?: return
+        if (root.packageName?.toString() != Presets.YOUTUBE) return
+
+        if (isShorts(root)) {
+            if (now - lastShortsTrigger < 2500) return
+            lastShortsTrigger = now
+            performGlobalAction(GLOBAL_ACTION_BACK)
+            showShortsNotice()
+        }
+    }
+
+    private fun isShorts(root: AccessibilityNodeInfo): Boolean {
+        val aggressive = BlockStore.aggressiveShorts.value
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        val depths = ArrayDeque<Int>()
+        queue.add(root)
+        depths.add(0)
+        var visited = 0
+
+        while (queue.isNotEmpty() && visited < 600) {
+            val node = queue.removeFirst()
+            val depth = depths.removeFirst()
+            visited++
+
+            val id = node.viewIdResourceName?.substringAfterLast('/') ?: ""
+            if (id.isNotEmpty()) {
+                if (id in STRONG_SHORTS_IDS) return true
+                if (aggressive && id.contains("reel") &&
+                    (id.contains("player") || id.contains("watch") ||
+                        id.contains("pager") || id.contains("recycler"))
+                ) {
+                    return true
+                }
+            }
+
+            if (depth < 30) {
+                for (i in 0 until node.childCount) {
+                    val child = node.getChild(i) ?: continue
+                    queue.add(child)
+                    depths.add(depth + 1)
+                }
+            }
+        }
+        return false
+    }
+
+    private fun showShortsNotice() {
+        hideShortsNotice()
+
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(13), dp(20), dp(13))
+            background = GradientDrawable().apply {
+                setColor(0xF2151D27.toInt())
+                cornerRadius = dp(18).toFloat()
+                setStroke(dp(1), 0xFF2A3947.toInt())
+            }
+            elevation = dp(12).toFloat()
+        }
+
+        val accent = View(this).apply {
+            setBackgroundColor(0xFFB6F36B.toInt())
+        }
+        card.addView(
+            accent,
+            LinearLayout.LayoutParams(dp(4), dp(38)).apply { rightMargin = dp(14) }
+        )
+
+        val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        column.addView(TextView(this).apply {
+            text = "Shorts заблокированы"
+            setTextColor(0xFFF3F6F9.toInt())
+            textSize = 14f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        })
+        column.addView(TextView(this).apply {
+            text = "Длинные видео работают как обычно"
+            setTextColor(0xFF93A1B0.toInt())
+            textSize = 12f
+            setPadding(0, dp(2), 0, 0)
+        })
+        card.addView(column)
+
+        val lp = WindowManager.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        )
+        lp.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+        lp.y = dp(96)
+
+        val added = runCatching { wm.addView(card, lp) }.isSuccess
+        if (!added) return
+        shortsNotice = card
+
+        val hide = Runnable { hideShortsNotice() }
+        shortsNoticeHide = hide
+        handler.postDelayed(hide, 2400)
+    }
+
+    private fun hideShortsNotice() {
+        shortsNoticeHide?.let { handler.removeCallbacks(it) }
+        shortsNoticeHide = null
+        shortsNotice?.let { runCatching { wm.removeView(it) } }
+        shortsNotice = null
+    }
+
+    // --------------------------------------------------------------- helpers
+
+    private fun labelFor(pkg: String): String = labelCache.getOrPut(pkg) {
+        runCatching {
+            packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+        }.getOrDefault(pkg.substringAfterLast('.'))
+    }
+
+    private fun iconFor(pkg: String): Drawable? = iconCache.getOrPut(pkg) {
+        runCatching { packageManager.getApplicationIcon(pkg) }.getOrNull()
+    }
+
+    private fun resolveLauncher(): String? = runCatching {
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)
+            ?.activityInfo?.packageName
+    }.getOrNull()
+
+    private fun toast(text: String) {
+        runCatching { Toast.makeText(applicationContext, text, Toast.LENGTH_SHORT).show() }
+    }
+
+    private fun dp(value: Int): Int =
+        (value * resources.displayMetrics.density).toInt()
+
+    override fun onInterrupt() = Unit
+
+    override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
+        if (::overlay.isInitialized) overlay.hide()
+        hideShortsNotice()
+        instance = null
+        super.onDestroy()
+    }
+
+    companion object {
+        @Volatile
+        var instance: BlockAccessibilityService? = null
+            private set
+
+        private val STRONG_SHORTS_IDS = setOf(
+            "reel_watch_fragment_root",
+            "reel_recycler",
+            "reel_player_page_container",
+            "reel_player_view",
+            "reel_watch_player",
+            "shorts_player",
+            "reel_scrubber",
+            "reel_action_bar",
+            "reel_metapanel",
+            "reel_time_bar",
+            "reel_player_controls",
+            "reel_watch_metapanel"
+        )
+    }
+}

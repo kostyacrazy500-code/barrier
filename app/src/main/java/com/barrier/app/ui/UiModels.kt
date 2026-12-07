@@ -1,0 +1,65 @@
+package com.barrier.app.ui
+
+import android.graphics.drawable.Drawable
+import androidx.compose.ui.graphics.Color
+import com.barrier.app.data.InstalledApp
+import com.barrier.app.data.Presets
+
+/** A UI-friendly app entry (preset or any installed app). */
+data class TargetApp(
+    val pkg: String,
+    val name: String,
+    val color: Color,
+    val letter: String,
+    val icon: Drawable?,
+    val installed: Boolean
+)
+
+private val fallbackColors = listOf(
+    Color(0xFF5B8CFF),
+    Color(0xFF8B5CF6),
+    Color(0xFF34D399),
+    Color(0xFFF59E0B),
+    Color(0xFFEC4899),
+    Color(0xFF06B6D4)
+)
+
+fun colorForPackage(pkg: String): Color =
+    fallbackColors[(pkg.hashCode() and 0x7fffffff) % fallbackColors.size]
+
+fun buildTargets(installed: List<InstalledApp>): List<TargetApp> {
+    val byPkg = installed.associateBy { it.pkg }
+    return Presets.ALL.map { preset ->
+        val resolved = Presets.resolvePackage(preset, byPkg.keys)
+        val app = resolved?.let { byPkg[it] }
+        TargetApp(
+            pkg = resolved ?: preset.pkg,
+            name = preset.name,
+            color = Color(preset.color),
+            letter = preset.letter,
+            icon = app?.icon,
+            installed = app != null
+        )
+    }
+}
+
+fun targetFor(
+    pkg: String,
+    apps: List<InstalledApp>,
+    targets: List<TargetApp>
+): TargetApp {
+    targets.firstOrNull { it.pkg == pkg }?.let { return it }
+    val app = apps.firstOrNull { it.pkg == pkg }
+    val name = app?.label ?: pkg.substringAfterLast('.')
+    return TargetApp(
+        pkg = pkg,
+        name = name,
+        color = colorForPackage(pkg),
+        letter = name.take(1).uppercase(),
+        icon = app?.icon,
+        installed = app != null
+    )
+}
+
+fun appDisplayName(pkg: String, apps: List<InstalledApp>, targets: List<TargetApp>): String =
+    targetFor(pkg, apps, targets).name
