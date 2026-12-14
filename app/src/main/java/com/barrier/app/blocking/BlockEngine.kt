@@ -15,6 +15,7 @@ object BlockEngine {
         }
 
     fun blockInfo(pkg: String, now: Long = System.currentTimeMillis()): BlockInfo? {
+        if (!BlockStore.blockingEnabled.value) return null
         manualRuleFor(pkg, now)?.let {
             return BlockInfo(pkg = pkg, kind = BlockInfo.Kind.MANUAL, until = it.until)
         }

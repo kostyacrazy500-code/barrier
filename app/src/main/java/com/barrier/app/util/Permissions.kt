@@ -35,8 +35,16 @@ fun isIgnoringBatteryOptimizations(context: Context): Boolean {
 }
 
 fun requestIgnoreBatteryOptimizations(context: Context) {
-    // No special permission is requested: open the system list and let the user
-    // choose "Без ограничений" for Барьер manually.
+    // The direct dialog is available because the manifest declares
+    // REQUEST_IGNORE_BATTERY_OPTIMIZATIONS. Fall back to the list screen
+    // on devices that block the direct request.
+    val direct = Intent(
+        Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+        Uri.parse("package:${context.packageName}")
+    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    val opened = runCatching { context.startActivity(direct) }.isSuccess
+    if (opened) return
+
     runCatching {
         context.startActivity(
             Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)

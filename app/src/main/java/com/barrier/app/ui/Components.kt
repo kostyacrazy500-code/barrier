@@ -216,6 +216,30 @@ fun OutlinedActionButton(
     }
 }
 
+/** Red outline button used by the one-tap "turn all blocking off" action. */
+@Composable
+fun DangerActionButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null
+) {
+    OutlinedButton(
+        onClick = onClick,
+        modifier = modifier.fillMaxWidth().height(52.dp),
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.dp, Danger.copy(alpha = 0.55f)),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = Danger),
+        contentPadding = PaddingValues(horizontal = 16.dp)
+    ) {
+        if (icon != null) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp), tint = Danger)
+            Spacer(Modifier.width(8.dp))
+        }
+        Text(text, style = MaterialTheme.typography.labelLarge, color = Danger)
+    }
+}
+
 @Composable
 fun ToggleRow(
     icon: ImageVector,

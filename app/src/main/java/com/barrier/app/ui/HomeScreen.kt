@@ -25,7 +25,9 @@ import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -73,16 +75,20 @@ fun HomeScreen(
     schedules: List<Schedule>,
     shortsEnabled: Boolean,
     accessibilityOn: Boolean,
+    serviceAlive: Boolean,
+    blockingEnabled: Boolean,
     onOpenAccessibility: () -> Unit,
     onTargetClick: (TargetApp) -> Unit,
     onUnblock: (String) -> Unit,
     onPauseSchedule: (Schedule) -> Unit,
     onToggleShorts: (Boolean) -> Unit,
-    onPickOther: () -> Unit
+    onPickOther: () -> Unit,
+    onEnableBlocking: () -> Unit,
+    onDisableAll: () -> Unit
 ) {
-    val manual = rules.filter { it.isActive(now) }
+    val manual = if (blockingEnabled) rules.filter { it.isActive(now) } else emptyList()
     val activeSchedules = schedules.filter {
-        it.isActiveAt(now) && !BlockStore.isSchedulePaused(it.id, now)
+        blockingEnabled && it.isActiveAt(now) && !BlockStore.isSchedulePaused(it.id, now)
     }
     val activeCount = (
         manual.map { it.pkg } +
@@ -102,40 +108,54 @@ fun HomeScreen(
 
         item {
             HeroCard(
+                blockingEnabled = blockingEnabled,
                 accessibilityOn = accessibilityOn,
+                serviceAlive = serviceAlive,
                 activeCount = activeCount,
                 shortsEnabled = shortsEnabled,
-                onEnable = onOpenAccessibility
+                onEnableService = onOpenAccessibility,
+                onEnableBlocking = onEnableBlocking,
+                onDisableAll = onDisableAll
             )
         }
 
-        if (!accessibilityOn) {
+        if (!blockingEnabled) {
+            item { BlockingOffCard(onEnableBlocking) }
+        }
+
+        if (blockingEnabled && !accessibilityOn) {
             item { PermissionSteps(onOpenAccessibility) }
         }
 
-        item { SectionTitle("Активные блокировки") }
-
-        if (manual.isEmpty() && activeSchedules.isEmpty()) {
-            item { EmptyBlocks() }
+        if (blockingEnabled && accessibilityOn && !serviceAlive) {
+            item { ServiceStuckCard(onOpenAccessibility) }
         }
 
-        items(manual, key = { "m_${it.pkg}" }) { rule ->
-            RuleCard(
-                target = targetFor(rule.pkg, apps, targets),
-                rule = rule,
-                now = now,
-                onUnblock = { onUnblock(rule.pkg) }
-            )
-        }
+        if (blockingEnabled) {
+            item { SectionTitle("Активные блокировки") }
 
-        items(activeSchedules, key = { "s_${it.id}" }) { schedule ->
-            ActiveScheduleCard(
-                schedule = schedule,
-                now = now,
-                apps = apps,
-                targets = targets,
-                onPause = { onPauseSchedule(schedule) }
-            )
+            if (manual.isEmpty() && activeSchedules.isEmpty()) {
+                item { EmptyBlocks() }
+            }
+
+            items(manual, key = { "m_${it.pkg}" }) { rule ->
+                RuleCard(
+                    target = targetFor(rule.pkg, apps, targets),
+                    rule = rule,
+                    now = now,
+                    onUnblock = { onUnblock(rule.pkg) }
+                )
+            }
+
+            items(activeSchedules, key = { "s_${it.id}" }) { schedule ->
+                ActiveScheduleCard(
+                    schedule = schedule,
+                    now = now,
+                    apps = apps,
+                    targets = targets,
+                    onPause = { onPauseSchedule(schedule) }
+                )
+            }
         }
 
         item { SectionTitle("Быстрый доступ") }
@@ -182,18 +202,36 @@ fun HomeScreen(
 
 @Composable
 private fun HeroCard(
+    blockingEnabled: Boolean,
     accessibilityOn: Boolean,
+    serviceAlive: Boolean,
     activeCount: Int,
     shortsEnabled: Boolean,
-    onEnable: () -> Unit
+    onEnableService: () -> Unit,
+    onEnableBlocking: () -> Unit,
+    onDisableAll: () -> Unit
 ) {
+    val healthy = blockingEnabled && accessibilityOn && serviceAlive
     val shape = RoundedCornerShape(28.dp)
-    val background = if (accessibilityOn) {
+    val background = if (healthy) {
         Brush.linearGradient(listOf(Color(0xFF1B2718), Color(0xFF131B23)))
     } else {
         Brush.linearGradient(listOf(Color(0xFF2A2318), Color(0xFF1A1B20)))
     }
-    val borderColor = if (accessibilityOn) Color(0xFF2E4027) else Color(0xFF443726)
+    val borderColor = if (healthy) Color(0xFF2E4027) else Color(0xFF443726)
+
+    val title = when {
+        !blockingEnabled -> "Блокировка выключена"
+        !accessibilityOn -> "Служба выключена"
+        !serviceAlive -> "Служба не отвечает"
+        else -> "Защита работает"
+    }
+    val subtitle = when {
+        !blockingEnabled -> "Ничего не блокируется. Включите, когда будете готовы"
+        !accessibilityOn -> "Android отключил службу доступности"
+        !serviceAlive -> "Служба включена, но не запущена. Выключите и включите заново"
+        else -> "Работает в фоне, в том числе после перезагрузки"
+    }
 
     Box(
         Modifier
@@ -207,41 +245,98 @@ private fun HeroCard(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconCircle(
                     icon = Icons.Rounded.Shield,
-                    tint = if (accessibilityOn) Accent else Warning,
+                    tint = if (healthy) Accent else Warning,
                     size = 52.dp
                 )
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
-                        text = if (accessibilityOn) "Защита включена" else "Защита выключена",
+                        text = title,
                         style = MaterialTheme.typography.titleLarge,
                         color = TextPrimary
                     )
                     Spacer(Modifier.height(3.dp))
                     Text(
-                        text = if (accessibilityOn) "Барьер работает в фоне"
-                        else "Включите доступ к службе",
+                        text = subtitle,
                         style = MaterialTheme.typography.bodyMedium,
                         color = TextSecondary
                     )
                 }
             }
 
+            if (blockingEnabled) {
+                Spacer(Modifier.height(16.dp))
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StatChip("Активно: $activeCount", accent = activeCount > 0)
+                    StatChip(
+                        text = if (shortsEnabled) "Shorts: вкл" else "Shorts: выкл",
+                        accent = shortsEnabled
+                    )
+                }
+            }
+
             Spacer(Modifier.height(16.dp))
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                StatChip("Активно: $activeCount", accent = activeCount > 0)
-                StatChip(
-                    text = if (shortsEnabled) "Shorts: вкл" else "Shorts: выкл",
-                    accent = shortsEnabled
-                )
-            }
-
-            if (!accessibilityOn) {
-                Spacer(Modifier.height(16.dp))
-                PrimaryButton("Включить защиту", onEnable)
+            when {
+                !blockingEnabled -> PrimaryButton("Включить блокировку", onEnableBlocking)
+                !accessibilityOn -> PrimaryButton("Включить службу", onEnableService)
+                !serviceAlive -> PrimaryButton("Перезапустить службу", onEnableService)
+                else -> {
+                    DangerActionButton(
+                        text = "Выключить всю блокировку",
+                        onClick = onDisableAll,
+                        icon = Icons.Rounded.PowerSettingsNew
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Снимает все правила одной кнопкой",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextTertiary
+                    )
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun BlockingOffCard(onEnable: () -> Unit) {
+    BarrierCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconCircle(Icons.Rounded.Shield, TextTertiary, size = 42.dp)
+            Spacer(Modifier.width(12.dp))
+            Column {
+                Text("Все блокировки выключены", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Правила не действуют, пока вы не включите блокировку.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary
+                )
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        PrimaryButton("Включить блокировку", onEnable)
+    }
+}
+
+@Composable
+private fun ServiceStuckCard(onOpen: () -> Unit) {
+    BarrierCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconCircle(Icons.Rounded.Warning, Warning, size = 42.dp)
+            Spacer(Modifier.width(12.dp))
+            Column {
+                Text("Служба не запущена", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Android отключил её после перезагрузки или оптимизации батареи. Откройте настройки, выключите «Барьер» и включите снова.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary
+                )
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        PrimaryButton("Открыть настройки", onOpen)
     }
 }
 

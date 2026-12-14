@@ -24,7 +24,11 @@ import android.widget.Toast
 import com.barrier.app.data.BlockInfo
 import com.barrier.app.data.BlockStore
 import com.barrier.app.data.Presets
+import com.barrier.app.notify.BarrierNotifications
+import com.barrier.app.util.batteryPercent
 import com.barrier.app.util.formatClock
+import com.barrier.app.util.isCharging
+import java.lang.ref.WeakReference
 
 /**
  * Watches the foreground app. Blocks selected packages completely and
@@ -44,6 +48,7 @@ class BlockAccessibilityService : AccessibilityService() {
 
     private var shortsNotice: View? = null
     private var shortsNoticeHide: Runnable? = null
+    private var lastNotifiedCount = -1
 
     private val wm by lazy {
         getSystemService(Context.WINDOW_SERVICE) as WindowManager
@@ -65,6 +70,18 @@ class BlockAccessibilityService : AccessibilityService() {
 
     private val periodic = object : Runnable {
         override fun run() {
+            val battery = batteryPercent(this@BlockAccessibilityService)
+            BlockStore.markServiceAlive(battery)
+            BlockStore.noteBatteryState(battery, isCharging(this@BlockAccessibilityService))
+            refreshNotification()
+
+            if (!BlockStore.blockingEnabled.value) {
+                if (::overlay.isInitialized && overlay.isShowing) hideBlock()
+                hideShortsNotice()
+                handler.postDelayed(this, 5_000)
+                return
+            }
+
             BlockStore.purgeExpired()
             val shown = blockedPkg
             if (shown != null && overlay.isShowing && !BlockEngine.isBlocked(shown)) {
@@ -81,7 +98,7 @@ class BlockAccessibilityService : AccessibilityService() {
                     hideBlock()
                 }
             }
-            handler.postDelayed(this, 10_000)
+            handler.postDelayed(this, 5_000)
         }
     }
 
@@ -90,8 +107,14 @@ class BlockAccessibilityService : AccessibilityService() {
         BlockStore.init(this)
         if (!::overlay.isInitialized) overlay = BlockOverlay(this)
         launcherPkg = resolveLauncher()
+        active = WeakReference(this)
+        val battery = batteryPercent(this)
+        BlockStore.markServiceAlive(battery)
+        BlockStore.noteBatteryState(battery, isCharging(this))
+        lastNotifiedCount = -1
+        refreshNotification()
         handler.removeCallbacks(periodic)
-        handler.postDelayed(periodic, 10_000)
+        handler.postDelayed(periodic, 5_000)
 
         handler.postDelayed({
             val root = rootInActiveWindow ?: return@postDelayed
@@ -103,6 +126,7 @@ class BlockAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         event ?: return
         val pkg = event.packageName?.toString() ?: return
+        BlockStore.touchServiceAlive()
 
         when (event.eventType) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
@@ -226,6 +250,7 @@ class BlockAccessibilityService : AccessibilityService() {
     // ---------------------------------------------------------------- Shorts
 
     private fun maybeCheckShorts() {
+        if (!BlockStore.blockingEnabled.value) return
         if (!BlockStore.shortsEnabled.value) return
         if (::overlay.isInitialized && overlay.isShowing) return
 
@@ -347,6 +372,22 @@ class BlockAccessibilityService : AccessibilityService() {
 
     // --------------------------------------------------------------- helpers
 
+    /** Keeps the ongoing notification in sync with the current block count. */
+    private fun refreshNotification() {
+        if (!BlockStore.blockingEnabled.value) {
+            if (lastNotifiedCount != -1) {
+                BarrierNotifications.cancelOngoing(this)
+                lastNotifiedCount = -1
+            }
+            return
+        }
+        val count = BlockStore.activeBlockCount()
+        if (count != lastNotifiedCount) {
+            lastNotifiedCount = count
+            BarrierNotifications.updateOngoing(this, count)
+        }
+    }
+
     private fun labelFor(pkg: String): String = labelCache.getOrPut(pkg) {
         runCatching {
             packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
@@ -373,13 +414,28 @@ class BlockAccessibilityService : AccessibilityService() {
     override fun onInterrupt() = Unit
 
     override fun onDestroy() {
+        active = null
         handler.removeCallbacksAndMessages(null)
         if (::overlay.isInitialized) overlay.hide()
         hideShortsNotice()
+        BarrierNotifications.cancelOngoing(this)
         super.onDestroy()
     }
 
     companion object {
+        /**
+         * Weak reference used by the notification kill switch so the overlay
+         * disappears immediately instead of waiting for the next tick.
+         */
+        @Volatile
+        private var active: WeakReference<BlockAccessibilityService>? = null
+
+        fun hideNow() {
+            val service = active?.get() ?: return
+            service.hideBlock()
+            service.hideShortsNotice()
+        }
+
         private val STRONG_SHORTS_IDS = setOf(
             "reel_watch_fragment_root",
             "reel_recycler",

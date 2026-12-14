@@ -20,6 +20,7 @@ import androidx.compose.material.icons.rounded.AccessibilityNew
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -41,11 +42,14 @@ import com.barrier.app.ui.theme.Warning
 @Composable
 fun SettingsScreen(
     accessibilityOn: Boolean,
+    serviceAlive: Boolean,
+    blockingEnabled: Boolean,
     batteryUnrestricted: Boolean,
     shortsEnabled: Boolean,
     aggressiveShorts: Boolean,
     onOpenAccessibility: () -> Unit,
     onRequestBattery: () -> Unit,
+    onToggleBlocking: (Boolean) -> Unit,
     onToggleShorts: (Boolean) -> Unit,
     onToggleAggressive: (Boolean) -> Unit
 ) {
@@ -55,6 +59,31 @@ fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item { ScreenHeader("Настройки", "Доступы и поведение блокировки") }
+
+        item { SectionTitle("Блокировка") }
+
+        item {
+            BarrierCard {
+                ToggleRow(
+                    icon = Icons.Rounded.Shield,
+                    iconTint = if (blockingEnabled) Accent else Warning,
+                    title = "Блокировка включена",
+                    subtitle = if (blockingEnabled) {
+                        "Правила и расписания действуют"
+                    } else {
+                        "Всё выключено: ничего не блокируется"
+                    },
+                    checked = blockingEnabled,
+                    onCheckedChange = onToggleBlocking
+                )
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    "Выключение мгновенно снимает все правила. Включите снова, когда понадобится.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary
+                )
+            }
+        }
 
         item { SectionTitle("Доступ") }
 
@@ -73,11 +102,18 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.titleMedium
                         )
                         Spacer(Modifier.height(2.dp))
+                        val (statusText, statusColor) = when {
+                            accessibilityOn && serviceAlive ->
+                                "Включена — блокировки работают" to Accent
+                            accessibilityOn ->
+                                "Включена, но не запущена — выключите и включите снова" to Warning
+                            else ->
+                                "Выключена — блокировки не работают" to Danger
+                        }
                         Text(
-                            if (accessibilityOn) "Включена — блокировки работают"
-                            else "Выключена — блокировки не работают",
+                            statusText,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = if (accessibilityOn) Accent else Danger
+                            color = statusColor
                         )
                     }
                 }
@@ -88,10 +124,10 @@ fun SettingsScreen(
                     color = TextSecondary
                 )
                 Spacer(Modifier.height(12.dp))
-                if (accessibilityOn) {
-                    OutlinedActionButton("Открыть настройки", onOpenAccessibility)
-                } else {
-                    PrimaryButton("Включить", onOpenAccessibility)
+                when {
+                    !accessibilityOn -> PrimaryButton("Включить", onOpenAccessibility)
+                    !serviceAlive -> PrimaryButton("Перезапустить", onOpenAccessibility)
+                    else -> OutlinedActionButton("Открыть настройки", onOpenAccessibility)
                 }
             }
         }
@@ -126,6 +162,19 @@ fun SettingsScreen(
                     Spacer(Modifier.height(12.dp))
                     OutlinedActionButton("Разрешить", onRequestBattery)
                 }
+            }
+        }
+
+        item { SectionTitle("Надёжность") }
+
+        item {
+            BarrierCard {
+                Text("Как ведёт себя защита", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(10.dp))
+                Bullet("После обычной перезагрузки блокировки сохраняются.")
+                Bullet("Если телефон полностью разрядился, блокировка снимается сама.")
+                Bullet("Службу доступности Android иногда отключает сам — приложение покажет это и напомнит уведомлением.")
+                Bullet("Постоянное уведомление подтверждает, что защита работает, и выключает всё одним нажатием.")
             }
         }
 
@@ -166,7 +215,11 @@ fun SettingsScreen(
                 Bullet("Расписание проверяется при каждом открытии приложения.")
                 Bullet("Данные хранятся только на телефоне и никуда не передаются.")
                 Spacer(Modifier.height(14.dp))
-                Text("Версия 1.0", style = MaterialTheme.typography.bodyMedium, color = TextTertiary)
+                Text(
+                    "Версия ${com.barrier.app.BuildConfig.VERSION_NAME}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextTertiary
+                )
             }
         }
     }

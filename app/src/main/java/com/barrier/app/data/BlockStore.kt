@@ -2,6 +2,7 @@ package com.barrier.app.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.provider.Settings
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
@@ -17,7 +18,22 @@ object BlockStore {
     private const val KEY_SHORTS = "shorts_enabled"
     private const val KEY_AGGRESSIVE = "aggressive_shorts"
     private const val KEY_PAUSED = "paused_schedules"
+    private const val KEY_ENABLED = "blocking_enabled"
+    private const val KEY_LAST_ALIVE = "service_last_alive"
+    private const val KEY_LAST_BATTERY = "service_last_battery"
+    private const val KEY_LOW_BATTERY = "battery_low_risk"
+    private const val KEY_GUARD_BOOT = "boot_guard_boot_count"
 
+    /** A heartbeat older than this means the accessibility service is not running. */
+    private const val SERVICE_ALIVE_WINDOW_MS = 90_000L
+
+    /** At or below this level, unplugged, the phone may die from an empty battery. */
+    private const val DRAINED_BATTERY_PERCENT = 5
+
+    /** Once the phone is above this level it is no longer considered drained. */
+    private const val BATTERY_RECOVERED_PERCENT = 15
+
+    private lateinit var appContext: Context
     private lateinit var prefs: SharedPreferences
     private var loaded = false
 
@@ -25,16 +41,21 @@ object BlockStore {
     val schedules = MutableStateFlow<List<Schedule>>(emptyList())
     val shortsEnabled = MutableStateFlow(true)
     val aggressiveShorts = MutableStateFlow(false)
+
+    /** Master switch: when false nothing is blocked until the user turns it back on. */
+    val blockingEnabled = MutableStateFlow(true)
     private val paused = MutableStateFlow<Map<String, Long>>(emptyMap())
 
     @Synchronized
     fun init(context: Context) {
         if (loaded) return
-        prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        appContext = context.applicationContext
+        prefs = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         rules.value = parseRules(prefs.getString(KEY_RULES, null))
         schedules.value = parseSchedules(prefs.getString(KEY_SCHEDULES, null))
         shortsEnabled.value = prefs.getBoolean(KEY_SHORTS, true)
         aggressiveShorts.value = prefs.getBoolean(KEY_AGGRESSIVE, false)
+        blockingEnabled.value = prefs.getBoolean(KEY_ENABLED, true)
         paused.value = parsePaused(prefs.getString(KEY_PAUSED, null))
         loaded = true
     }
@@ -91,6 +112,117 @@ object BlockStore {
         aggressiveShorts.value = enabled
         prefs.edit().putBoolean(KEY_AGGRESSIVE, enabled).apply()
     }
+
+    // ------------------------------------------------------------ master switch
+
+    @Synchronized
+    fun setBlockingEnabled(enabled: Boolean) {
+        blockingEnabled.value = enabled
+        prefs.edit().putBoolean(KEY_ENABLED, enabled).apply()
+    }
+
+    /**
+     * One-tap kill switch: drops every rule, schedule and pause, and turns the
+     * master switch off. The user can turn blocking back on later; the old
+     * rules are gone on purpose so nothing resumes unexpectedly.
+     */
+    @Synchronized
+    fun disableAllBlocking() {
+        rules.value = emptyList()
+        schedules.value = emptyList()
+        paused.value = emptyMap()
+        blockingEnabled.value = false
+        prefs.edit()
+            .putString(KEY_RULES, "[]")
+            .putString(KEY_SCHEDULES, "[]")
+            .putString(KEY_PAUSED, "{}")
+            .putBoolean(KEY_ENABLED, false)
+            .putBoolean(KEY_LOW_BATTERY, false)
+            .apply()
+    }
+
+    /** How many apps are blocked right now, counting manual rules and schedules. */
+    fun activeBlockCount(now: Long = System.currentTimeMillis()): Int {
+        if (!blockingEnabled.value) return 0
+        val manual = rules.value.filter { it.isActive(now) }.map { it.pkg }
+        val scheduled = schedules.value
+            .filter { it.isActiveAt(now) && !isSchedulePaused(it.id, now) }
+            .flatMap { it.packages }
+        return (manual + scheduled).toSet().size
+    }
+
+    // -------------------------------------------------------------- heartbeat
+
+    /** Called by the accessibility service every few seconds while it runs. */
+    @Synchronized
+    fun markServiceAlive(batteryPercent: Int) {
+        prefs.edit()
+            .putLong(KEY_LAST_ALIVE, System.currentTimeMillis())
+            .putInt(KEY_LAST_BATTERY, batteryPercent)
+            .apply()
+    }
+
+    /** Cheap heartbeat for accessibility events; keeps the last battery reading. */
+    @Synchronized
+    fun touchServiceAlive() {
+        prefs.edit().putLong(KEY_LAST_ALIVE, System.currentTimeMillis()).apply()
+    }
+
+    fun lastAliveAt(): Long = if (loaded) prefs.getLong(KEY_LAST_ALIVE, 0L) else 0L
+
+    fun lastBatteryPercent(): Int = if (loaded) prefs.getInt(KEY_LAST_BATTERY, -1) else -1
+
+    /**
+     * Records the battery state while the service runs. If the phone gets to
+     * 5% or less while unplugged, [batteryLowRisk] stays true until either the
+     * boot guard consumed it or the phone charged back up, so a real full
+     * discharge can be told apart from a normal power-off.
+     */
+    @Synchronized
+    fun noteBatteryState(percent: Int, charging: Boolean) {
+        val riskNow = !charging && percent in 0..DRAINED_BATTERY_PERCENT
+        val current = prefs.getBoolean(KEY_LOW_BATTERY, false)
+        if (riskNow && !current) {
+            prefs.edit().putBoolean(KEY_LOW_BATTERY, true).apply()
+            return
+        }
+        if (!riskNow && current && batteryGuardHandledThisBoot() &&
+            (charging || percent >= BATTERY_RECOVERED_PERCENT)
+        ) {
+            prefs.edit().putBoolean(KEY_LOW_BATTERY, false).apply()
+        }
+    }
+
+    fun batteryLowRisk(): Boolean =
+        if (loaded) prefs.getBoolean(KEY_LOW_BATTERY, false) else false
+
+    /** Called after the boot guard has inspected the drained flag. */
+    @Synchronized
+    fun markBootGuardHandled() {
+        if (!loaded) return
+        val boot = currentBootCount()
+        if (boot >= 0) prefs.edit().putInt(KEY_GUARD_BOOT, boot).apply()
+    }
+
+    private fun batteryGuardHandledThisBoot(): Boolean {
+        val boot = currentBootCount()
+        return boot >= 0 && prefs.getInt(KEY_GUARD_BOOT, -1) == boot
+    }
+
+    private fun currentBootCount(): Int = runCatching {
+        Settings.Global.getInt(
+            appContext.contentResolver,
+            Settings.Global.BOOT_COUNT,
+            -1
+        )
+    }.getOrDefault(-1)
+
+    /** True only while the accessibility service is actually running. */
+    fun isServiceAlive(now: Long = System.currentTimeMillis()): Boolean {
+        val last = lastAliveAt()
+        return last > 0 && now - last < SERVICE_ALIVE_WINDOW_MS
+    }
+
 
     @Synchronized
     fun pauseSchedule(id: String, until: Long) {

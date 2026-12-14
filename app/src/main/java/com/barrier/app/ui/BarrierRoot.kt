@@ -36,6 +36,8 @@ import com.barrier.app.data.AppsRepository
 import com.barrier.app.data.BlockStore
 import com.barrier.app.data.InstalledApp
 import com.barrier.app.data.Schedule
+import com.barrier.app.blocking.BlockAccessibilityService
+import com.barrier.app.notify.BarrierNotifications
 import com.barrier.app.ui.theme.Accent
 import com.barrier.app.ui.theme.AccentInk
 import com.barrier.app.ui.theme.Ink
@@ -59,20 +61,29 @@ fun BarrierRoot() {
     val schedules by BlockStore.schedules.collectAsState()
     val shortsEnabled by BlockStore.shortsEnabled.collectAsState()
     val aggressiveShorts by BlockStore.aggressiveShorts.collectAsState()
+    val blockingEnabled by BlockStore.blockingEnabled.collectAsState()
 
     var tab by rememberSaveable { mutableStateOf(0) }
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
 
+    var accessibilityOn by remember { mutableStateOf(isAccessibilityEnabled(context)) }
+    var serviceAlive by remember { mutableStateOf(BlockStore.isServiceAlive()) }
+    var batteryUnrestricted by remember {
+        mutableStateOf(isIgnoringBatteryOptimizations(context))
+    }
+
     LaunchedEffect(Unit) {
+        var tick = 0
         while (true) {
             delay(500)
             now = System.currentTimeMillis()
+            // Re-check the service every couple of seconds so the screen tells
+            // the truth even if Android disables it while the app is open.
+            if (++tick % 4 == 0) {
+                accessibilityOn = isAccessibilityEnabled(context)
+                serviceAlive = BlockStore.isServiceAlive()
+            }
         }
-    }
-
-    var accessibilityOn by remember { mutableStateOf(isAccessibilityEnabled(context)) }
-    var batteryUnrestricted by remember {
-        mutableStateOf(isIgnoringBatteryOptimizations(context))
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -124,6 +135,8 @@ fun BarrierRoot() {
                     schedules = schedules,
                     shortsEnabled = shortsEnabled,
                     accessibilityOn = accessibilityOn,
+                    serviceAlive = serviceAlive,
+                    blockingEnabled = blockingEnabled,
                     onOpenAccessibility = { requestAccessibility() },
                     onTargetClick = { target ->
                         if (target.installed) {
@@ -142,7 +155,17 @@ fun BarrierRoot() {
                         toast("Расписание приостановлено до ${formatClock(until)}")
                     },
                     onToggleShorts = { BlockStore.setShortsEnabled(it) },
-                    onPickOther = { pickerOpen = true }
+                    onPickOther = { pickerOpen = true },
+                    onEnableBlocking = {
+                        BlockStore.setBlockingEnabled(true)
+                        toast("Блокировка включена")
+                    },
+                    onDisableAll = {
+                        BlockStore.disableAllBlocking()
+                        BlockAccessibilityService.hideNow()
+                        BarrierNotifications.cancelOngoing(context)
+                        toast("Все блокировки выключены")
+                    }
                 )
 
                 1 -> ScheduleScreen(
@@ -169,11 +192,14 @@ fun BarrierRoot() {
 
                 else -> SettingsScreen(
                     accessibilityOn = accessibilityOn,
+                    serviceAlive = serviceAlive,
+                    blockingEnabled = blockingEnabled,
                     batteryUnrestricted = batteryUnrestricted,
                     shortsEnabled = shortsEnabled,
                     aggressiveShorts = aggressiveShorts,
                     onOpenAccessibility = { requestAccessibility() },
                     onRequestBattery = { requestIgnoreBatteryOptimizations(context) },
+                    onToggleBlocking = { BlockStore.setBlockingEnabled(it) },
                     onToggleShorts = { BlockStore.setShortsEnabled(it) },
                     onToggleAggressive = { BlockStore.setAggressiveShorts(it) }
                 )
