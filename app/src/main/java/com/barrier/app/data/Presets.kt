@@ -46,6 +46,16 @@ object Presets {
                 "com.ss.android.ugc.trill",
                 "com.ss.android.ugc.aweme"
             )
+        ),
+        Preset(
+            pkg = "com.instagram.android",
+            name = "Instagram",
+            color = 0xFFE1306C,
+            letter = "IG",
+            alternatives = listOf(
+                "com.instagram.lite",
+                "com.instagram.android.beta"
+            )
         )
     )
 

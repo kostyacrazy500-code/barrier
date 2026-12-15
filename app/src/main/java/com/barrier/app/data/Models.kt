@@ -91,6 +91,16 @@ data class Schedule(
     }
 }
 
+/**
+ * An app added through "Другое приложение". It is stored forever so the user
+ * never has to add the same app to the list again.
+ */
+data class CustomTarget(
+    val pkg: String,
+    val name: String,
+    val addedAt: Long
+)
+
 /** What exactly is blocking an app right now. */
 data class BlockInfo(
     val pkg: String,

@@ -75,7 +75,7 @@ fun AppActionSheet(
                     Spacer(Modifier.height(2.dp))
                     val until = activeRule?.until
                     val status = when {
-                        activeRule == null -> "Выберите способ блокировки"
+                        activeRule == null -> "Выберите время или заблокируйте сразу"
                         until == null -> "Заблокировано, пока вы не отключите"
                         else -> "Осталось ${formatRemaining(until - now)}"
                     }
@@ -111,9 +111,15 @@ fun AppActionSheet(
 
             Spacer(Modifier.height(18.dp))
             PrimaryButton(
-                text = "Пока я не отключу",
+                text = "Заблокировать",
                 onClick = onBlockForever,
                 icon = Icons.Rounded.Lock
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "До ручного снятия блокировки.",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextTertiary
             )
 
             if (activeRule != null) {
@@ -130,9 +136,9 @@ fun AppActionSheet(
                 }
             }
 
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(10.dp))
             Text(
-                "«На время» снимется автоматически. «Пока я не отключу» действует до ручного снятия.",
+                "Блокировка на время снимется автоматически.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextTertiary
             )

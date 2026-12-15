@@ -2,17 +2,20 @@ package com.barrier.app.ui
 
 import android.graphics.drawable.Drawable
 import androidx.compose.ui.graphics.Color
+import com.barrier.app.data.AppRule
+import com.barrier.app.data.CustomTarget
 import com.barrier.app.data.InstalledApp
 import com.barrier.app.data.Presets
 
-/** A UI-friendly app entry (preset or any installed app). */
+/** A UI-friendly app entry (preset, custom app, or any installed app). */
 data class TargetApp(
     val pkg: String,
     val name: String,
     val color: Color,
     val letter: String,
     val icon: Drawable?,
-    val installed: Boolean
+    val installed: Boolean,
+    val custom: Boolean = false
 )
 
 private val fallbackColors = listOf(
@@ -27,13 +30,26 @@ private val fallbackColors = listOf(
 fun colorForPackage(pkg: String): Color =
     fallbackColors[(pkg.hashCode() and 0x7fffffff) % fallbackColors.size]
 
-fun buildTargets(installed: List<InstalledApp>): List<TargetApp> {
+/**
+ * Presets first, then every app the user added forever, then any package that
+ * still has a rule from an older version. The result is the single list shown
+ * on the home screen and offered to schedules.
+ */
+fun buildTargets(
+    installed: List<InstalledApp>,
+    custom: List<CustomTarget> = emptyList(),
+    rules: List<AppRule> = emptyList()
+): List<TargetApp> {
     val byPkg = installed.associateBy { it.pkg }
-    return Presets.ALL.map { preset ->
+    val seen = HashSet<String>()
+
+    val presetTargets = Presets.ALL.map { preset ->
         val resolved = Presets.resolvePackage(preset, byPkg.keys)
+        val pkg = resolved ?: preset.pkg
+        seen += pkg
         val app = resolved?.let { byPkg[it] }
         TargetApp(
-            pkg = resolved ?: preset.pkg,
+            pkg = pkg,
             name = preset.name,
             color = Color(preset.color),
             letter = preset.letter,
@@ -41,6 +57,36 @@ fun buildTargets(installed: List<InstalledApp>): List<TargetApp> {
             installed = app != null
         )
     }
+
+    val customTargets = custom.mapNotNull { target ->
+        if (!seen.add(target.pkg)) return@mapNotNull null
+        val app = byPkg[target.pkg]
+        TargetApp(
+            pkg = target.pkg,
+            name = target.name,
+            color = colorForPackage(target.pkg),
+            letter = target.name.take(1).uppercase(),
+            icon = app?.icon,
+            installed = app != null,
+            custom = true
+        )
+    }
+
+    val orphanRules = rules.mapNotNull { rule ->
+        if (!seen.add(rule.pkg)) return@mapNotNull null
+        val app = byPkg[rule.pkg]
+        val name = app?.label ?: rule.pkg.substringAfterLast('.')
+        TargetApp(
+            pkg = rule.pkg,
+            name = name,
+            color = colorForPackage(rule.pkg),
+            letter = name.take(1).uppercase(),
+            icon = app?.icon,
+            installed = app != null
+        )
+    }
+
+    return presetTargets + customTargets + orphanRules
 }
 
 fun targetFor(

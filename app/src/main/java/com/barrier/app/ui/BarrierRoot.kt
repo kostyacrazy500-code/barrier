@@ -58,6 +58,7 @@ fun BarrierRoot() {
     val context = LocalContext.current
 
     val rules by BlockStore.rules.collectAsState()
+    val customTargets by BlockStore.customTargets.collectAsState()
     val schedules by BlockStore.schedules.collectAsState()
     val shortsEnabled by BlockStore.shortsEnabled.collectAsState()
     val aggressiveShorts by BlockStore.aggressiveShorts.collectAsState()
@@ -75,11 +76,11 @@ fun BarrierRoot() {
     LaunchedEffect(Unit) {
         var tick = 0
         while (true) {
-            delay(500)
+            delay(1_000)
             now = System.currentTimeMillis()
-            // Re-check the service every couple of seconds so the screen tells
-            // the truth even if Android disables it while the app is open.
-            if (++tick % 4 == 0) {
+            // Re-check the service every few seconds so the screen tells the
+            // truth even if Android disables it while the app is open.
+            if (++tick % 5 == 0) {
                 accessibilityOn = isAccessibilityEnabled(context)
                 serviceAlive = BlockStore.isServiceAlive()
             }
@@ -101,7 +102,9 @@ fun BarrierRoot() {
     val installed by produceState(initialValue = emptyList<InstalledApp>()) {
         value = withContext(Dispatchers.IO) { AppsRepository.load(context) }
     }
-    val targets = remember(installed) { buildTargets(installed) }
+    val targets = remember(installed, customTargets, rules) {
+        buildTargets(installed, customTargets, rules)
+    }
 
     var sheetTarget by remember { mutableStateOf<TargetApp?>(null) }
     var pickerOpen by remember { mutableStateOf(false) }
@@ -145,26 +148,17 @@ fun BarrierRoot() {
                             toast("«${target.name}» не установлен на этом телефоне")
                         }
                     },
-                    onUnblock = { pkg ->
-                        BlockStore.removeRule(pkg)
-                        toast("Блокировка снята")
-                    },
-                    onPauseSchedule = { schedule ->
-                        val until = schedule.windowEnd(now)
-                        BlockStore.pauseSchedule(schedule.id, until)
-                        toast("Расписание приостановлено до ${formatClock(until)}")
-                    },
                     onToggleShorts = { BlockStore.setShortsEnabled(it) },
                     onPickOther = { pickerOpen = true },
-                    onEnableBlocking = {
-                        BlockStore.setBlockingEnabled(true)
-                        toast("Блокировка включена")
-                    },
+                    onSetBlockingEnabled = { BlockStore.setBlockingEnabled(it) },
                     onDisableAll = {
                         BlockStore.disableAllBlocking()
                         BlockAccessibilityService.hideNow()
                         BarrierNotifications.cancelOngoing(context)
-                        toast("Все блокировки выключены")
+                    },
+                    onBlockAll = {
+                        BlockStore.setBlockingEnabled(true)
+                        BlockStore.blockAll(targets.map { it.pkg })
                     }
                 )
 
@@ -216,18 +210,17 @@ fun BarrierRoot() {
             now = now,
             onDismiss = { sheetTarget = null },
             onBlockFor = { millis ->
+                BlockStore.setBlockingEnabled(true)
                 BlockStore.setRule(currentSheet.pkg, System.currentTimeMillis() + millis)
-                toast("Доступ к «${currentSheet.name}» закрыт на ${formatDurationShort(millis)}")
                 sheetTarget = null
             },
             onBlockForever = {
+                BlockStore.setBlockingEnabled(true)
                 BlockStore.setRule(currentSheet.pkg, null)
-                toast("Доступ к «${currentSheet.name}» закрыт")
                 sheetTarget = null
             },
             onUnblock = {
                 BlockStore.removeRule(currentSheet.pkg)
-                toast("Блокировка снята")
                 sheetTarget = null
             }
         )
@@ -239,13 +232,16 @@ fun BarrierRoot() {
             onDismiss = { pickerOpen = false },
             onPick = { app ->
                 pickerOpen = false
+                // The app stays in the quick-access list forever from now on.
+                BlockStore.addCustomTarget(app.pkg, app.label)
                 sheetTarget = TargetApp(
                     pkg = app.pkg,
                     name = app.label,
                     color = colorForPackage(app.pkg),
                     letter = app.label.take(1).uppercase(),
                     icon = app.icon,
-                    installed = true
+                    installed = true,
+                    custom = true
                 )
             }
         )

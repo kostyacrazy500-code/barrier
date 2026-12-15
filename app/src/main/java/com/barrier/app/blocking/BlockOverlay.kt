@@ -26,7 +26,10 @@ import com.barrier.app.util.formatRemaining
 
 /**
  * Full-screen "app is blocked" screen drawn as an accessibility overlay.
- * It needs no extra permissions and sits above the blocked app.
+ *
+ * The main action gets the user out of the app. Unlocking is deliberately a
+ * small grey link. The whole screen disappears by itself after three seconds;
+ * opening the confirmation dialog pauses that invisible timer.
  */
 class BlockOverlay(private val service: AccessibilityService) {
 
@@ -36,6 +39,8 @@ class BlockOverlay(private val service: AccessibilityService) {
     private var root: FrameLayout? = null
     private var countdown: TextView? = null
     private var ticker: Runnable? = null
+    private var autoHide: Runnable? = null
+    private var autoExit: (() -> Unit)? = null
     private var onExpired: (() -> Unit)? = null
 
     val isShowing: Boolean get() = root != null
@@ -83,7 +88,7 @@ class BlockOverlay(private val service: AccessibilityService) {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(0xFF16202B.toInt())
-                setStroke(dp(1), 0xFF2A3947.toInt())
+                setStroke(dp(2), 0xFFB6F36B.toInt())
             }
         }
         val iconView = ImageView(service).apply {
@@ -134,7 +139,7 @@ class BlockOverlay(private val service: AccessibilityService) {
         val countdownView = TextView(service).apply {
             text = until?.let { formatRemaining(it - System.currentTimeMillis()) } ?: ""
             setTextColor(0xFFB6F36B.toInt())
-            textSize = 46f
+            textSize = 42f
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             gravity = Gravity.CENTER
             if (until == null) visibility = View.GONE
@@ -151,6 +156,7 @@ class BlockOverlay(private val service: AccessibilityService) {
         val bottom = LinearLayout(service).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(24), 0, dp(24), dp(24) + navBar)
+            gravity = Gravity.CENTER_HORIZONTAL
         }
         rootView.addView(
             bottom,
@@ -161,8 +167,10 @@ class BlockOverlay(private val service: AccessibilityService) {
             )
         )
 
+        // Primary action: leave the blocked app. This is what almost everyone
+        // needs when the menu appears, so it is big, bright and first.
         val primary = Button(service).apply {
-            text = unlockLabel
+            text = "Выйти из приложения"
             isAllCaps = false
             textSize = 16f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
@@ -179,23 +187,26 @@ class BlockOverlay(private val service: AccessibilityService) {
             primary,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56))
         )
-        primary.setOnClickListener {
-            showConfirm(confirmTitle, confirmMessage, unlockLabel, onUnlock)
-        }
+        primary.setOnClickListener { onExit() }
 
-        val exit = TextView(service).apply {
-            text = "Выйти на главный экран"
-            setTextColor(0xFF8FA0B3.toInt())
-            textSize = 14f
+        // Secondary action: small and grey on purpose. It only matters for the
+        // rare case when the user really wants to unlock right now.
+        val secondary = TextView(service).apply {
+            text = unlockLabel
+            setTextColor(0xFF7B8998.toInt())
+            textSize = 13f
             gravity = Gravity.CENTER
-            setPadding(0, dp(16), 0, dp(8))
+            setPadding(dp(16), dp(16), dp(16), dp(10))
             isClickable = true
-            setOnClickListener { onExit() }
+            setOnClickListener {
+                pauseAutoHide()
+                showConfirm(confirmTitle, confirmMessage, unlockLabel, onUnlock)
+            }
         }
         bottom.addView(
-            exit,
+            secondary,
             LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             )
         )
@@ -218,6 +229,11 @@ class BlockOverlay(private val service: AccessibilityService) {
         if (!added) return
         root = rootView
 
+        // Invisible three-second timer. The user does not see a countdown for
+        // it and the menu simply goes away.
+        autoExit = onExit
+        scheduleAutoHide()
+
         if (until != null) {
             val target = until
             val runnable = object : Runnable {
@@ -226,7 +242,7 @@ class BlockOverlay(private val service: AccessibilityService) {
                     if (left <= 0) {
                         val callback = onExpired
                         hide()
-                        callback?.invoke()
+                        callback.invoke()
                         return
                     }
                     countdownView.text = formatRemaining(left)
@@ -241,12 +257,34 @@ class BlockOverlay(private val service: AccessibilityService) {
     fun hide() {
         ticker?.let { handler.removeCallbacks(it) }
         ticker = null
+        cancelAutoHide()
         countdown = null
+        autoExit = null
         onExpired = null
         root?.let { view ->
             runCatching { wm.removeView(view) }
         }
         root = null
+    }
+
+    private fun scheduleAutoHide() {
+        cancelAutoHide()
+        val exit = autoExit ?: return
+        val runnable = Runnable {
+            autoHide = null
+            if (root != null) exit()
+        }
+        autoHide = runnable
+        handler.postDelayed(runnable, AUTO_HIDE_MS)
+    }
+
+    private fun pauseAutoHide() {
+        cancelAutoHide()
+    }
+
+    private fun cancelAutoHide() {
+        autoHide?.let { handler.removeCallbacks(it) }
+        autoHide = null
     }
 
     private fun showConfirm(
@@ -262,7 +300,10 @@ class BlockOverlay(private val service: AccessibilityService) {
             tag = CONFIRM_TAG
             setBackgroundColor(0xE6000000.toInt())
             isClickable = true
-            setOnClickListener { rootView.removeView(this) }
+            setOnClickListener {
+                rootView.removeView(this)
+                resumeAfterDialog()
+            }
         }
         rootView.addView(
             dim,
@@ -324,7 +365,10 @@ class BlockOverlay(private val service: AccessibilityService) {
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             setPadding(dp(14), dp(10), dp(14), dp(10))
             isClickable = true
-            setOnClickListener { rootView.removeView(dim) }
+            setOnClickListener {
+                rootView.removeView(dim)
+                resumeAfterDialog()
+            }
         }
         row.addView(cancel)
 
@@ -351,6 +395,12 @@ class BlockOverlay(private val service: AccessibilityService) {
         )
     }
 
+    /** After closing the dialog the menu gets its three seconds again. */
+    private fun resumeAfterDialog() {
+        if (root == null || autoHide != null) return
+        scheduleAutoHide()
+    }
+
     private fun ripple(color: Int, radius: Int): RippleDrawable {
         val shape = GradientDrawable().apply {
             setColor(color)
@@ -369,5 +419,6 @@ class BlockOverlay(private val service: AccessibilityService) {
 
     private companion object {
         const val CONFIRM_TAG = "barrier_confirm"
+        const val AUTO_HIDE_MS = 3_000L
     }
 }

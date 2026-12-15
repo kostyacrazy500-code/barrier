@@ -8,6 +8,9 @@ import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -20,7 +23,6 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.widget.Toast
 import com.barrier.app.data.BlockInfo
 import com.barrier.app.data.BlockStore
 import com.barrier.app.data.Presets
@@ -45,6 +47,10 @@ class BlockAccessibilityService : AccessibilityService() {
 
     private var lastShortsCheck = 0L
     private var lastShortsTrigger = 0L
+    private var lastPurgeAt = 0L
+
+    /** Right after boot/connect we never show the menu over an old app. */
+    private var startupGraceUntil = 0L
 
     private var shortsNotice: View? = null
     private var shortsNoticeHide: Runnable? = null
@@ -53,6 +59,14 @@ class BlockAccessibilityService : AccessibilityService() {
     private val wm by lazy {
         getSystemService(Context.WINDOW_SERVICE) as WindowManager
     }
+
+    private val audioManager by lazy {
+        getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    }
+
+    private var audioFocusRequest: AudioFocusRequest? = null
+
+    private val focusListener = AudioManager.OnAudioFocusChangeListener { }
 
     private val labelCache = HashMap<String, String>()
     private val iconCache = HashMap<String, Drawable?>()
@@ -93,7 +107,12 @@ class BlockAccessibilityService : AccessibilityService() {
             if (foreground != null && foreground != packageName && foreground != launcherPkg) {
                 val info = BlockEngine.blockInfo(foreground)
                 if (info != null) {
-                    if (blockedPkg != info.pkg || !overlay.isShowing) showBlock(info)
+                    if (SystemClock.elapsedRealtime() < startupGraceUntil) {
+                        // Never resurrect the menu after the phone was powered off.
+                        performGlobalAction(GLOBAL_ACTION_HOME)
+                    } else if (blockedPkg != info.pkg || !overlay.isShowing) {
+                        showBlock(info)
+                    }
                 } else if (overlay.isShowing && shown != null) {
                     hideBlock()
                 }
@@ -108,19 +127,16 @@ class BlockAccessibilityService : AccessibilityService() {
         if (!::overlay.isInitialized) overlay = BlockOverlay(this)
         launcherPkg = resolveLauncher()
         active = WeakReference(this)
+        // New process after boot: give the launcher a moment, never restore
+        // the blocking menu that was on screen when the phone was switched off.
+        startupGraceUntil = SystemClock.elapsedRealtime() + 3_000
         val battery = batteryPercent(this)
-        BlockStore.markServiceAlive(battery)
+        BlockStore.markServiceAlive(battery, force = true)
         BlockStore.noteBatteryState(battery, isCharging(this))
         lastNotifiedCount = -1
         refreshNotification()
         handler.removeCallbacks(periodic)
-        handler.postDelayed(periodic, 5_000)
-
-        handler.postDelayed({
-            val root = rootInActiveWindow ?: return@postDelayed
-            val pkg = root.packageName?.toString() ?: return@postDelayed
-            handleForeground(pkg, null)
-        }, 800)
+        handler.postDelayed(periodic, 2_000)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -150,14 +166,23 @@ class BlockAccessibilityService : AccessibilityService() {
         currentPkg = pkg
 
         if (pkg == launcherPkg) {
-            hideBlock()
-            hideShortsNotice()
+            // The menu stays on top for its 3 seconds even though HOME was sent.
+            if (!(::overlay.isInitialized && overlay.isShowing)) hideShortsNotice()
             return
         }
 
-        BlockStore.purgeExpired()
+        val now = SystemClock.uptimeMillis()
+        if (now - lastPurgeAt > 1_000) {
+            lastPurgeAt = now
+            BlockStore.purgeExpired()
+        }
         val info = BlockEngine.blockInfo(pkg)
         if (info != null) {
+            if (SystemClock.elapsedRealtime() < startupGraceUntil) {
+                // Silently leave a blocked app that auto-started after boot.
+                performGlobalAction(GLOBAL_ACTION_HOME)
+                return
+            }
             showBlock(info)
             return
         }
@@ -176,6 +201,11 @@ class BlockAccessibilityService : AccessibilityService() {
         blockedPkg = info.pkg
         val label = labelFor(info.pkg)
         hideShortsNotice()
+
+        // Leave the app immediately so it stops drawing and playing audio.
+        // The overlay is drawn on top of the launcher right after that.
+        performGlobalAction(GLOBAL_ACTION_HOME)
+        silenceAudio()
 
         val title = "Доступ к «$label» закрыт"
         val subtitle: String
@@ -220,6 +250,7 @@ class BlockAccessibilityService : AccessibilityService() {
                 hideBlock()
             },
             onExpired = {
+                releaseAudioFocus()
                 BlockStore.purgeExpired()
                 blockedPkg = null
             }
@@ -227,16 +258,11 @@ class BlockAccessibilityService : AccessibilityService() {
     }
 
     private fun performUnlock(info: BlockInfo) {
-        val label = labelFor(info.pkg)
         when (info.kind) {
-            BlockInfo.Kind.MANUAL -> {
-                BlockStore.removeRule(info.pkg)
-                toast("Доступ к «$label» открыт")
-            }
+            BlockInfo.Kind.MANUAL -> BlockStore.removeRule(info.pkg)
             BlockInfo.Kind.SCHEDULE -> {
                 val until = info.until ?: (System.currentTimeMillis() + 60_000)
                 info.scheduleId?.let { BlockStore.pauseSchedule(it, until) }
-                toast("Блокировка приостановлена до ${formatClock(until)}")
             }
         }
         hideBlock()
@@ -244,7 +270,34 @@ class BlockAccessibilityService : AccessibilityService() {
 
     private fun hideBlock() {
         if (::overlay.isInitialized) overlay.hide()
+        releaseAudioFocus()
         blockedPkg = null
+    }
+
+    /**
+     * A blocked app must go silent at once. HOME pauses most players, and a
+     * short exclusive audio focus request silences the rest (for example a
+     * TikTok video that keeps playing in the background for a moment).
+     */
+    private fun silenceAudio() {
+        runCatching {
+            val attrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build()
+            val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
+                .setAudioAttributes(attrs)
+                .setOnAudioFocusChangeListener(focusListener)
+                .build()
+            audioManager.requestAudioFocus(request)
+            audioFocusRequest = request
+        }
+    }
+
+    private fun releaseAudioFocus() {
+        val request = audioFocusRequest ?: return
+        audioFocusRequest = null
+        runCatching { audioManager.abandonAudioFocusRequest(request) }
     }
 
     // ---------------------------------------------------------------- Shorts
@@ -404,10 +457,6 @@ class BlockAccessibilityService : AccessibilityService() {
             ?.activityInfo?.packageName
     }.getOrNull()
 
-    private fun toast(text: String) {
-        runCatching { Toast.makeText(applicationContext, text, Toast.LENGTH_SHORT).show() }
-    }
-
     private fun dp(value: Int): Int =
         (value * resources.displayMetrics.density).toInt()
 
@@ -417,6 +466,7 @@ class BlockAccessibilityService : AccessibilityService() {
         active = null
         handler.removeCallbacksAndMessages(null)
         if (::overlay.isInitialized) overlay.hide()
+        releaseAudioFocus()
         hideShortsNotice()
         BarrierNotifications.cancelOngoing(this)
         super.onDestroy()

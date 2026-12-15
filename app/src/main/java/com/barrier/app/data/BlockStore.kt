@@ -14,6 +14,7 @@ import org.json.JSONObject
 object BlockStore {
     private const val PREFS = "barrier_store_v1"
     private const val KEY_RULES = "rules"
+    private const val KEY_CUSTOM = "custom_targets"
     private const val KEY_SCHEDULES = "schedules"
     private const val KEY_SHORTS = "shorts_enabled"
     private const val KEY_AGGRESSIVE = "aggressive_shorts"
@@ -33,11 +34,18 @@ object BlockStore {
     /** Once the phone is above this level it is no longer considered drained. */
     private const val BATTERY_RECOVERED_PERCENT = 15
 
+    /** Heartbeat writes are throttled so accessibility events stay cheap. */
+    private const val ALIVE_WRITE_INTERVAL_MS = 10_000L
+    private const val TOUCH_WRITE_INTERVAL_MS = 20_000L
+
     private lateinit var appContext: Context
     private lateinit var prefs: SharedPreferences
     private var loaded = false
+    private var lastAliveWrite = 0L
+    private var lastTouchWrite = 0L
 
     val rules = MutableStateFlow<List<AppRule>>(emptyList())
+    val customTargets = MutableStateFlow<List<CustomTarget>>(emptyList())
     val schedules = MutableStateFlow<List<Schedule>>(emptyList())
     val shortsEnabled = MutableStateFlow(true)
     val aggressiveShorts = MutableStateFlow(false)
@@ -52,6 +60,7 @@ object BlockStore {
         appContext = context.applicationContext
         prefs = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         rules.value = parseRules(prefs.getString(KEY_RULES, null))
+        customTargets.value = parseCustomTargets(prefs.getString(KEY_CUSTOM, null))
         schedules.value = parseSchedules(prefs.getString(KEY_SCHEDULES, null))
         shortsEnabled.value = prefs.getBoolean(KEY_SHORTS, true)
         aggressiveShorts.value = prefs.getBoolean(KEY_AGGRESSIVE, false)
@@ -74,6 +83,43 @@ object BlockStore {
             rules.value = next
             saveRules()
         }
+    }
+
+    /**
+     * Permanently blocks every package in [packages] ("Пока я не отключу").
+     * Existing rules keep their creation time so progress bars stay stable.
+     */
+    @Synchronized
+    fun blockAll(packages: Collection<String>) {
+        if (packages.isEmpty()) return
+        val now = System.currentTimeMillis()
+        val byPkg = LinkedHashMap<String, AppRule>()
+        rules.value.forEach { byPkg[it.pkg] = it }
+        packages.forEach { pkg ->
+            val old = byPkg[pkg]
+            byPkg[pkg] = AppRule(pkg, null, old?.createdAt ?: now)
+        }
+        rules.value = byPkg.values.toList()
+        saveRules()
+    }
+
+    /** Remembers an app picked via "Другое приложение" forever. */
+    @Synchronized
+    fun addCustomTarget(pkg: String, name: String) {
+        if (pkg.isBlank()) return
+        val current = customTargets.value
+        val existing = current.firstOrNull { it.pkg == pkg }
+        if (existing != null) {
+            val clean = name.trim()
+            if (clean.isNotEmpty() && clean != existing.name) {
+                customTargets.value = current.map { if (it.pkg == pkg) it.copy(name = clean) else it }
+                saveCustomTargets()
+            }
+            return
+        }
+        val label = name.trim().ifEmpty { pkg.substringAfterLast('.') }
+        customTargets.value = current + CustomTarget(pkg, label, System.currentTimeMillis())
+        saveCustomTargets()
     }
 
     @Synchronized
@@ -153,11 +199,15 @@ object BlockStore {
 
     // -------------------------------------------------------------- heartbeat
 
-    /** Called by the accessibility service every few seconds while it runs. */
+    /** Called by the accessibility service while it runs; throttled internally. */
     @Synchronized
-    fun markServiceAlive(batteryPercent: Int) {
+    fun markServiceAlive(batteryPercent: Int, force: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (!force && now - lastAliveWrite < ALIVE_WRITE_INTERVAL_MS) return
+        lastAliveWrite = now
+        lastTouchWrite = now
         prefs.edit()
-            .putLong(KEY_LAST_ALIVE, System.currentTimeMillis())
+            .putLong(KEY_LAST_ALIVE, now)
             .putInt(KEY_LAST_BATTERY, batteryPercent)
             .apply()
     }
@@ -165,7 +215,10 @@ object BlockStore {
     /** Cheap heartbeat for accessibility events; keeps the last battery reading. */
     @Synchronized
     fun touchServiceAlive() {
-        prefs.edit().putLong(KEY_LAST_ALIVE, System.currentTimeMillis()).apply()
+        val now = System.currentTimeMillis()
+        if (now - lastTouchWrite < TOUCH_WRITE_INTERVAL_MS) return
+        lastTouchWrite = now
+        prefs.edit().putLong(KEY_LAST_ALIVE, now).apply()
     }
 
     fun lastAliveAt(): Long = if (loaded) prefs.getLong(KEY_LAST_ALIVE, 0L) else 0L
@@ -258,6 +311,32 @@ object BlockStore {
             })
         }
         prefs.edit().putString(KEY_RULES, arr.toString()).apply()
+    }
+
+    private fun saveCustomTargets() {
+        val arr = JSONArray()
+        customTargets.value.forEach { target ->
+            arr.put(JSONObject().apply {
+                put("pkg", target.pkg)
+                put("name", target.name)
+                put("addedAt", target.addedAt)
+            })
+        }
+        prefs.edit().putString(KEY_CUSTOM, arr.toString()).apply()
+    }
+
+    private fun parseCustomTargets(raw: String?): List<CustomTarget> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                val pkg = o.optString("pkg").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val name = o.optString("name").takeIf { it.isNotBlank() }
+                    ?: pkg.substringAfterLast('.')
+                CustomTarget(pkg, name, o.optLong("addedAt"))
+            }
+        }.getOrDefault(emptyList())
     }
 
     private fun saveSchedules() {

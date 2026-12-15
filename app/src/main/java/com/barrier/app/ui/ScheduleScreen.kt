@@ -23,8 +23,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -220,16 +218,9 @@ private fun ScheduleCard(
                     color = TextSecondary
                 )
             }
-            Switch(
+            GlowSwitch(
                 checked = schedule.enabled,
-                onCheckedChange = onToggle,
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = AccentInk,
-                    checkedTrackColor = Accent,
-                    uncheckedThumbColor = TextSecondary,
-                    uncheckedTrackColor = Surface2,
-                    uncheckedBorderColor = Stroke
-                )
+                onCheckedChange = onToggle
             )
         }
 

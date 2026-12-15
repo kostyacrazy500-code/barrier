@@ -34,6 +34,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -59,6 +61,7 @@ import com.barrier.app.ui.theme.TextSecondary
 fun BarrierCard(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
+    borderColor: Color = Stroke,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val shape = RoundedCornerShape(22.dp)
@@ -71,7 +74,7 @@ fun BarrierCard(
         modifier = clickModifier,
         shape = shape,
         color = Surface1,
-        border = BorderStroke(1.dp, Stroke)
+        border = BorderStroke(1.dp, borderColor)
     ) {
         Column(Modifier.padding(16.dp), content = content)
     }
@@ -173,11 +176,21 @@ fun PrimaryButton(
     enabled: Boolean = true,
     icon: ImageVector? = null
 ) {
+    val shape = RoundedCornerShape(18.dp)
     Button(
         onClick = onClick,
-        modifier = modifier.fillMaxWidth().height(54.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .height(54.dp)
+            // Soft lime glow, the same light the round master button uses.
+            .shadow(
+                elevation = 18.dp,
+                shape = shape,
+                ambientColor = Accent.copy(alpha = 0.55f),
+                spotColor = Accent.copy(alpha = 0.55f)
+            ),
         enabled = enabled,
-        shape = RoundedCornerShape(18.dp),
+        shape = shape,
         colors = ButtonDefaults.buttonColors(
             containerColor = Accent,
             contentColor = AccentInk,
@@ -269,6 +282,34 @@ fun ToggleRow(
             Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
         }
         Spacer(Modifier.width(8.dp))
+        GlowSwitch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+/** A switch with a soft accent halo while it is on. */
+@Composable
+fun GlowSwitch(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier.drawBehind {
+            if (checked) {
+                val radius = size.minDimension * 0.95f
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Accent.copy(alpha = 0.38f), Color.Transparent),
+                        center = center,
+                        radius = radius
+                    ),
+                    radius = radius,
+                    center = center
+                )
+            }
+        },
+        contentAlignment = Alignment.Center
+    ) {
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
