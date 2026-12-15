@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Барьер — блокировка приложений</title>
-<meta name="description" content="Барьер — Android-приложение, которое блокирует VK, MAX, Telegram, TikTok и YouTube Shorts. Временные и постоянные блокировки, расписания. Работает офлайн.">
+<meta name="description" content="Барьер — Android-приложение, которое блокирует VK, MAX, Telegram, TikTok, Instagram и YouTube Shorts. Временные и постоянные блокировки, расписания. Работает офлайн.">
 <meta name="theme-color" content="#0A0D12">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Барьер — блокировка приложений">
-<meta property="og:description" content="Блокирует VK, MAX, Telegram, TikTok и YouTube Shorts. Работает офлайн, без серверов и сбора данных.">
+<meta property="og:description" content="Блокирует VK, MAX, Telegram, TikTok, Instagram и YouTube Shorts. Работает офлайн, без серверов и сбора данных.">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="styles.css">
 </head>
@@ -37,7 +37,7 @@
 
   <section class="hero">
     <div class="wrap">
-      <p class="eyebrow">Android · версия 1.3</p>
+      <p class="eyebrow">Android · версия 1.4</p>
       <h1>Телефон без бесконечной ленты</h1>
       <p class="lead">
         «Барьер» закрывает выбранные приложения на время или навсегда.
@@ -52,6 +52,7 @@
         <li>MAX</li>
         <li>Telegram</li>
         <li>TikTok</li>
+        <li>Instagram</li>
         <li class="chip-accent">Shorts в YouTube</li>
       </ul>
     </div>
@@ -60,22 +61,22 @@
   <section class="wrap section" id="download">
     <div class="card download">
       <div>
-        <h2>Скачать «Барьер» 1.3</h2>
+        <h2>Скачать «Барьер» 1.4</h2>
         <p class="muted">Для Android 8.0 и новее · 1,06 МБ</p>
       </div>
-      <a class="btn btn-primary btn-wide" href="Barrier-1.3.apk" download>
+      <a class="btn btn-primary btn-wide" href="Barrier-1.4.apk" download>
         Скачать APK
       </a>
       <details class="hash">
         <summary>Контрольная сумма SHA-256</summary>
         <div class="hash-row">
-          <code id="sha">91D566FDD2BDFA266682A4E4B5E4D592744637F8BB6E37E4C926A2B68B4FA8A6</code>
+          <code id="sha">FEFDF1D078D6FBD5AAA7B87F0F005A2D03B6F69360F048077F8EAF417A3191E0</code>
           <button class="copy" type="button" data-copy="#sha" aria-label="Скопировать SHA-256">Копировать</button>
         </div>
       </details>
       <p class="note">
         Если раньше стояла версия 1.0 или 1.1 — сначала удалите её.
-        Версия 1.3 подписана тем же ключом, что 1.2, поэтому обновляется поверх неё.
+        Версия 1.4 подписана тем же ключом, что 1.2 и 1.3, поэтому обновляется поверх них.
       </p>
     </div>
   </section>
@@ -101,7 +102,7 @@
         <span class="step-num">3</span>
         <div>
           <h3>Выберите приложения</h3>
-          <p>Отметьте VK, MAX, Telegram, TikTok или Shorts. Можно задать время блокировки или недельное расписание.</p>
+          <p>Отметьте VK, MAX, Telegram, TikTok, Instagram или Shorts. Любое другое приложение можно добавить из списка — оно останется там навсегда. Можно задать время блокировки, недельное расписание или закрыть весь список одной кнопкой.</p>
         </div>
       </li>
     </ol>
@@ -110,6 +111,22 @@
   <section class="wrap section">
     <h2>Что умеет</h2>
     <div class="grid">
+      <article class="card feature">
+        <h3>Мгновенное закрытие</h3>
+        <p>Заблокированное приложение сразу закрывается, и звук из него пропадает. Доступ остаётся закрытым, пока вы не снимете блокировку.</p>
+      </article>
+      <article class="card feature">
+        <h3>Экран блокировки на 3 секунды</h3>
+        <p>Вместо долгой заставки — короткое меню с большой кнопкой «Выйти из приложения» и маленькой серой «Разблокировать». Само исчезает через три секунды.</p>
+      </article>
+      <article class="card feature">
+        <h3>Заблокировать всё сразу</h3>
+        <p>Одна кнопка закрывает все приложения из списка. Круглый переключатель на главной включает и выключает защиту.</p>
+      </article>
+      <article class="card feature">
+        <h3>Свои приложения</h3>
+        <p>Instagram уже в списке, а через «Другое приложение» можно добавить любое установленное. Оно сохранится в списке и после перезапуска.</p>
+      </article>
       <article class="card feature">
         <h3>Временная и постоянная блокировка</h3>
         <p>Закройте приложение на 15 минут, на час или до тех пор, пока сами не снимете правило.</p>
@@ -128,7 +145,7 @@
       </article>
       <article class="card feature">
         <h3>Переживает перезагрузку</h3>
-        <p>После обычного выключения и включения телефона правила остаются. Если телефон полностью разрядился, блокировка снимается сама.</p>
+        <p>После обычного выключения и включения телефона правила остаются, а меню блокировки не всплывает само. Если телефон полностью разрядился, блокировка снимается.</p>
       </article>
     </div>
   </section>
