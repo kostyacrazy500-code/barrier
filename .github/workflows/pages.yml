@@ -26,16 +26,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Fetch signed APK from the v1.4 release
+      - name: Fetch signed APK from the v1.5 release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p site
-          gh release download v1.4 \
+          gh release download v1.5 \
             --repo "${{ github.repository }}" \
-            --pattern "Barrier-1.4.apk" \
+            --pattern "Barrier-1.5.apk" \
             --dir site
-          ls -l site/Barrier-1.4.apk
+          ls -l site/Barrier-1.5.apk
 
       - uses: actions/configure-pages@v5
 
