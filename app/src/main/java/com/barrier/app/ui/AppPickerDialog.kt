@@ -52,6 +52,7 @@ fun AppPickerDialog(
     onDismiss: () -> Unit,
     onPick: (InstalledApp) -> Unit
 ) {
+    val s = appStrings()
     var query by remember { mutableStateOf("") }
     val filtered = remember(query, apps) {
         if (query.isBlank()) apps
@@ -78,18 +79,18 @@ fun AppPickerDialog(
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text(
-                            "Выберите приложение",
+                            s.pickerTitle,
                             style = MaterialTheme.typography.headlineMedium,
                             color = TextPrimary
                         )
                         Text(
-                            "${apps.size} приложений на телефоне",
+                            s.pickerCount(apps.size),
                             style = MaterialTheme.typography.bodyMedium,
                             color = TextSecondary
                         )
                     }
                     IconButton(onClick = onDismiss) {
-                        Icon(Icons.Rounded.Close, "Закрыть", tint = TextSecondary)
+                        Icon(Icons.Rounded.Close, s.close, tint = TextSecondary)
                     }
                 }
 
@@ -99,7 +100,7 @@ fun AppPickerDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 20.dp, vertical = 10.dp),
-                    placeholder = { Text("Поиск", color = TextTertiary) },
+                    placeholder = { Text(s.searchPlaceholder, color = TextTertiary) },
                     leadingIcon = {
                         Icon(Icons.Rounded.Search, contentDescription = null, tint = TextSecondary)
                     },

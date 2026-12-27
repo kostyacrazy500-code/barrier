@@ -30,6 +30,8 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,6 +50,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
+import com.barrier.app.data.BlockStore
+import com.barrier.app.i18n.AppStrings
+import com.barrier.app.i18n.Strings
 import com.barrier.app.ui.theme.Accent
 import com.barrier.app.ui.theme.AccentInk
 import com.barrier.app.ui.theme.Danger
@@ -56,6 +61,13 @@ import com.barrier.app.ui.theme.Surface1
 import com.barrier.app.ui.theme.Surface2
 import com.barrier.app.ui.theme.TextPrimary
 import com.barrier.app.ui.theme.TextSecondary
+
+/** The active in-app language as a seeded snapshot, recomposed on change. */
+@Composable
+fun appStrings(): AppStrings {
+    val language by BlockStore.language.collectAsState()
+    return remember(language) { Strings.of(language) }
+}
 
 @Composable
 fun BarrierCard(

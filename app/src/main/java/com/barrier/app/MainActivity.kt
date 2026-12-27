@@ -9,6 +9,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import com.barrier.app.data.BlockStore
 import com.barrier.app.ui.BarrierRoot
 import com.barrier.app.ui.theme.BarrierTheme
 
@@ -19,11 +20,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        BlockStore.init(this)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
-        requestNotificationPermissionIfNeeded()
+        requestNotificationPermissionOnce()
         setContent {
             BarrierTheme {
                 BarrierRoot()
@@ -31,9 +33,15 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Android 13+ hides notifications until the user grants this permission. */
-    private fun requestNotificationPermissionIfNeeded() {
+    /**
+     * Android 13+ hides notifications until the user grants this permission.
+     * It is asked exactly once during the one-time setup; after that the app
+     * never nags again.
+     */
+    private fun requestNotificationPermissionOnce() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (BlockStore.notificationsAsked()) return
+        BlockStore.markNotificationsAsked()
         if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
             PackageManager.PERMISSION_GRANTED
         ) {

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Barrier</string>
+    <string name="service_label">Barrier — App-Blocker</string>
+    <string name="accessibility_summary">Blockiert ausgewählte Apps und YouTube Shorts</string>
+    <string name="accessibility_description">Barrier nutzt den Bedienungshilfen-Dienst, um zu erkennen, welche App geöffnet ist, und den Sperrbildschirm anzuzeigen. Keine Daten werden gesendet; alles bleibt auf dem Gerät.</string>
+</resources>

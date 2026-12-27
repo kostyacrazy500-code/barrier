@@ -49,8 +49,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.barrier.app.data.Schedule
+import com.barrier.app.i18n.AppStrings
 import com.barrier.app.ui.theme.Accent
-import com.barrier.app.ui.theme.Danger
 import com.barrier.app.ui.theme.Stroke
 import com.barrier.app.ui.theme.Surface1
 import com.barrier.app.ui.theme.Surface2
@@ -61,14 +61,14 @@ import com.barrier.app.util.formatClock
 import java.util.Calendar
 import java.util.UUID
 
-private val dayOptions = listOf(
-    Calendar.MONDAY to "Пн",
-    Calendar.TUESDAY to "Вт",
-    Calendar.WEDNESDAY to "Ср",
-    Calendar.THURSDAY to "Чт",
-    Calendar.FRIDAY to "Пт",
-    Calendar.SATURDAY to "Сб",
-    Calendar.SUNDAY to "Вс"
+private val dayValues = listOf(
+    Calendar.MONDAY,
+    Calendar.TUESDAY,
+    Calendar.WEDNESDAY,
+    Calendar.THURSDAY,
+    Calendar.FRIDAY,
+    Calendar.SATURDAY,
+    Calendar.SUNDAY
 )
 
 private val defaultDays = setOf(
@@ -87,6 +87,7 @@ fun ScheduleEditorDialog(
     onDismiss: () -> Unit,
     onSave: (Schedule) -> Unit
 ) {
+    val s = appStrings()
     var name by remember(initial?.id) { mutableStateOf(initial?.name ?: "") }
     var days by remember(initial?.id) { mutableStateOf(initial?.days ?: defaultDays) }
     var start by remember(initial?.id) { mutableIntStateOf(initial?.startMinute ?: 9 * 60) }
@@ -128,18 +129,18 @@ fun ScheduleEditorDialog(
                     ) {
                         Column(Modifier.weight(1f)) {
                             Text(
-                                if (initial == null) "Новое расписание" else "Изменить расписание",
+                                if (initial == null) s.editorNewTitle else s.editorEditTitle,
                                 style = MaterialTheme.typography.headlineMedium,
                                 color = TextPrimary
                             )
                             Text(
-                                "Когда блокировать приложения",
+                                s.editorSubtitle,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = TextSecondary
                             )
                         }
                         IconButton(onClick = onDismiss) {
-                            Icon(Icons.Rounded.Close, "Закрыть", tint = TextSecondary)
+                            Icon(Icons.Rounded.Close, s.close, tint = TextSecondary)
                         }
                     }
 
@@ -155,8 +156,8 @@ fun ScheduleEditorDialog(
                             value = name,
                             onValueChange = { name = it },
                             modifier = Modifier.fillMaxWidth(),
-                            label = { Text("Название") },
-                            placeholder = { Text("Например, Работа") },
+                            label = { Text(s.fieldName) },
+                            placeholder = { Text(s.fieldNamePlaceholder) },
                             singleLine = true,
                             shape = RoundedCornerShape(16.dp),
                             colors = OutlinedTextFieldDefaults.colors(
@@ -168,19 +169,19 @@ fun ScheduleEditorDialog(
                         )
 
                         Spacer(Modifier.height(20.dp))
-                        FieldLabel("Дни недели")
+                        FieldLabel(s.fieldDays)
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            dayOptions.forEach { (value, label) ->
+                            dayValues.forEachIndexed { index, value ->
                                 val isSelected = value in days
                                 FilterChip(
                                     selected = isSelected,
                                     onClick = {
                                         days = if (isSelected) days - value else days + value
                                     },
-                                    label = { Text(label) },
+                                    label = { Text(s.weekdayShort.getOrElse(index) { "" }) },
                                     shape = RoundedCornerShape(12.dp),
                                     colors = FilterChipDefaults.filterChipColors(
                                         containerColor = Surface2,
@@ -193,17 +194,17 @@ fun ScheduleEditorDialog(
                         }
 
                         Spacer(Modifier.height(20.dp))
-                        FieldLabel("Время")
+                        FieldLabel(s.fieldTime)
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             TimeCard(
-                                label = "Начало",
+                                label = s.startLabel,
                                 value = formatClock(start),
                                 modifier = Modifier.weight(1f)
                             ) {
                                 showTimePicker(context, start) { start = it }
                             }
                             TimeCard(
-                                label = "Конец",
+                                label = s.endLabel,
                                 value = formatClock(end),
                                 modifier = Modifier.weight(1f)
                             ) {
@@ -211,55 +212,37 @@ fun ScheduleEditorDialog(
                             }
                         }
                         if (start == end) {
-                            ErrorText("Начало и конец не могут совпадать")
+                            ErrorText(s.timeError)
                         }
 
                         Spacer(Modifier.height(20.dp))
-                        FieldLabel("Приложения")
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            targets.forEach { target ->
-                                val isSelected = target.pkg in selected
-                                FilterChip(
-                                    selected = isSelected,
-                                    onClick = {
-                                        selected = if (isSelected) {
-                                            selected - target.pkg
-                                        } else {
-                                            selected + target.pkg
-                                        }
-                                    },
-                                    label = {
-                                        Text(
-                                            target.name,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                        FieldLabel(s.fieldApps)
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            targets.chunked(2).forEach { rowTargets ->
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    rowTargets.forEach { target ->
+                                        val isSelected = target.pkg in selected
+                                        AppSelectRow(
+                                            target = target,
+                                            selected = isSelected,
+                                            modifier = Modifier.weight(1f),
+                                            onClick = {
+                                                selected = if (isSelected) {
+                                                    selected - target.pkg
+                                                } else {
+                                                    selected + target.pkg
+                                                }
+                                            }
                                         )
-                                    },
-                                    leadingIcon = if (isSelected) {
-                                        {
-                                            Icon(
-                                                Icons.Rounded.Check,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                    } else null,
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        containerColor = Surface2,
-                                        labelColor = TextSecondary,
-                                        selectedContainerColor = Accent.copy(alpha = 0.18f),
-                                        selectedLabelColor = Accent,
-                                        selectedLeadingIconColor = Accent
-                                    )
-                                )
+                                    }
+                                    if (rowTargets.size == 1) {
+                                        Spacer(Modifier.weight(1f))
+                                    }
+                                }
                             }
                         }
                         Text(
-                            "Расписание сработает, когда эти приложения открыты в указанные дни и часы.",
+                            s.editorAppsHint,
                             style = MaterialTheme.typography.bodyMedium,
                             color = TextTertiary,
                             modifier = Modifier.padding(top = 10.dp)
@@ -274,13 +257,13 @@ fun ScheduleEditorDialog(
                             .padding(horizontal = 20.dp, vertical = 14.dp)
                     ) {
                         PrimaryButton(
-                            text = "Сохранить",
+                            text = s.save,
                             enabled = valid,
                             onClick = {
                                 onSave(
                                     Schedule(
                                         id = initial?.id ?: UUID.randomUUID().toString(),
-                                        name = name.trim().ifBlank { "Расписание" },
+                                        name = name.trim().ifBlank { s.defaultScheduleName },
                                         days = days,
                                         startMinute = start,
                                         endMinute = end,
@@ -292,6 +275,54 @@ fun ScheduleEditorDialog(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppSelectRow(
+    target: TargetApp,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(16.dp)
+    Surface(
+        modifier = modifier
+            .clip(shape)
+            .clickable(onClick = onClick),
+        shape = shape,
+        color = if (selected) Accent.copy(alpha = 0.16f) else Surface2,
+        border = BorderStroke(1.dp, if (selected) Accent.copy(alpha = 0.55f) else Stroke)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            AppAvatar(
+                icon = target.icon,
+                letter = target.letter,
+                color = target.color,
+                size = 30.dp
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = target.name,
+                style = MaterialTheme.typography.labelLarge,
+                color = if (selected) Accent else TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            if (selected) {
+                Spacer(Modifier.width(4.dp))
+                Icon(
+                    Icons.Rounded.Check,
+                    contentDescription = null,
+                    tint = Accent,
+                    modifier = Modifier.size(16.dp)
+                )
             }
         }
     }

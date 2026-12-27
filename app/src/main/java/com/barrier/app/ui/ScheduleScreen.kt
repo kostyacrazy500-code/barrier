@@ -1,7 +1,10 @@
 package com.barrier.app.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -13,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CalendarMonth
@@ -23,6 +27,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -37,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import com.barrier.app.data.BlockStore
 import com.barrier.app.data.InstalledApp
 import com.barrier.app.data.Schedule
+import com.barrier.app.i18n.AppStrings
 import com.barrier.app.ui.theme.Accent
 import com.barrier.app.ui.theme.AccentInk
 import com.barrier.app.ui.theme.Danger
@@ -59,6 +65,7 @@ fun ScheduleScreen(
     onToggle: (Schedule, Boolean) -> Unit,
     onDelete: (Schedule) -> Unit
 ) {
+    val s = appStrings()
     var toDelete by remember { mutableStateOf<Schedule?>(null) }
 
     LazyColumn(
@@ -73,13 +80,13 @@ fun ScheduleScreen(
             ) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        "Расписание",
+                        s.scheduleTitle,
                         style = MaterialTheme.typography.headlineLarge,
                         color = TextPrimary
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "Автоматические окна блокировки",
+                        s.scheduleSubtitle,
                         style = MaterialTheme.typography.bodyMedium,
                         color = TextSecondary
                     )
@@ -92,16 +99,17 @@ fun ScheduleScreen(
                         contentColor = AccentInk
                     )
                 ) {
-                    Icon(Icons.Rounded.Add, contentDescription = "Добавить расписание")
+                    Icon(Icons.Rounded.Add, contentDescription = s.addScheduleDesc)
                 }
             }
         }
 
         if (schedules.isEmpty()) {
-            item { EmptySchedules(onAdd) }
+            item { EmptySchedules(s, onAdd) }
         } else {
             items(schedules, key = { it.id }) { schedule ->
                 ScheduleCard(
+                    s = s,
                     schedule = schedule,
                     now = now,
                     apps = apps,
@@ -114,7 +122,7 @@ fun ScheduleScreen(
             item {
                 Spacer(Modifier.height(2.dp))
                 OutlinedActionButton(
-                    text = "Добавить расписание",
+                    text = s.addScheduleButton,
                     onClick = onAdd,
                     icon = Icons.Rounded.Add
                 )
@@ -123,7 +131,7 @@ fun ScheduleScreen(
 
         item {
             Text(
-                "Расписание проверяется при каждом открытии приложения. Оно работает, пока включена служба специальных возможностей.",
+                s.scheduleFooter,
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextTertiary,
                 modifier = Modifier.padding(top = 10.dp)
@@ -135,21 +143,19 @@ fun ScheduleScreen(
         AlertDialog(
             onDismissRequest = { toDelete = null },
             containerColor = Surface2,
-            title = { Text("Удалить расписание?") },
-            text = {
-                Text("«${schedule.name}» больше не будет блокировать приложения.")
-            },
+            title = { Text(s.deleteScheduleTitle) },
+            text = { Text(s.deleteScheduleBody(schedule.name)) },
             confirmButton = {
                 TextButton(onClick = {
                     onDelete(schedule)
                     toDelete = null
                 }) {
-                    Text("Удалить", color = Danger)
+                    Text(s.delete, color = Danger)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { toDelete = null }) {
-                    Text("Отмена", color = TextSecondary)
+                    Text(s.cancel, color = TextSecondary)
                 }
             }
         )
@@ -157,26 +163,32 @@ fun ScheduleScreen(
 }
 
 @Composable
-private fun EmptySchedules(onAdd: () -> Unit) {
+private fun EmptySchedules(s: AppStrings, onAdd: () -> Unit) {
     BarrierCard {
         Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
             IconCircle(Icons.Rounded.CalendarMonth, Accent, size = 48.dp)
             Spacer(Modifier.height(14.dp))
-            Text("Пока нет расписаний", style = MaterialTheme.typography.titleLarge)
+            Text(
+                s.emptyScheduleTitle,
+                style = MaterialTheme.typography.titleLarge,
+                color = TextPrimary
+            )
             Spacer(Modifier.height(4.dp))
             Text(
-                "Например: блокировать Telegram и TikTok по будням с 09:00 до 18:00.",
+                s.emptyScheduleBody,
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextSecondary
             )
             Spacer(Modifier.height(16.dp))
-            PrimaryButton("Создать расписание", onAdd)
+            PrimaryButton(s.createScheduleButton, onAdd)
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ScheduleCard(
+    s: AppStrings,
     schedule: Schedule,
     now: Long,
     apps: List<InstalledApp>,
@@ -202,18 +214,20 @@ private fun ScheduleCard(
                     Text(
                         schedule.name,
                         style = MaterialTheme.typography.titleMedium,
+                        color = TextPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
                     if (active) {
                         Spacer(Modifier.width(8.dp))
-                        StatusPill("Сейчас")
+                        StatusPill(s.nowBadge)
                     }
                 }
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    "${daysLabel(schedule.days)} · ${formatClock(schedule.startMinute)}–${formatClock(schedule.endMinute)}",
+                    "${daysLabel(schedule.days, s)} · " +
+                        "${formatClock(schedule.startMinute)}–${formatClock(schedule.endMinute)}",
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextSecondary
                 )
@@ -225,26 +239,51 @@ private fun ScheduleCard(
         }
 
         Spacer(Modifier.height(10.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                schedule.packages.joinToString(", ") { appDisplayName(it, apps, targets) },
-                style = MaterialTheme.typography.bodyMedium,
-                color = TextTertiary,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
+        Row(verticalAlignment = Alignment.Top) {
+            FlowRow(
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                schedule.packages.forEach { pkg ->
+                    AppPill(targetFor(pkg, apps, targets, s))
+                }
+            }
             IconButton(
                 onClick = onDeleteRequest,
                 modifier = Modifier.size(34.dp)
             ) {
                 Icon(
                     Icons.Rounded.DeleteOutline,
-                    contentDescription = "Удалить",
+                    contentDescription = s.delete,
                     tint = TextTertiary,
                     modifier = Modifier.size(18.dp)
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun AppPill(target: TargetApp) {
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = Surface2,
+        border = BorderStroke(1.dp, Stroke)
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 4.dp, end = 10.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            AppAvatar(target.icon, target.letter, target.color, 22.dp)
+            Spacer(Modifier.width(6.dp))
+            Text(
+                target.name,
+                style = MaterialTheme.typography.labelMedium,
+                color = TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

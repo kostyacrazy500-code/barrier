@@ -19,7 +19,9 @@ class ControlReceiver : BroadcastReceiver() {
         BlockStore.init(context)
         BlockStore.disableAllBlocking()
         BlockAccessibilityService.hideNow()
+        BarrierKeepAliveService.stop(context)
         BarrierNotifications.cancelOngoing(context)
+        BarrierNotifications.cancelServiceOff(context)
         BarrierNotifications.showBlockingDisabledByUser(context)
     }
 

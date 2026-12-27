@@ -1,5 +1,6 @@
 package com.barrier.app.util
 
+import com.barrier.app.i18n.AppStrings
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -24,32 +25,34 @@ fun formatRemaining(ms: Long): String {
     }
 }
 
-fun formatDurationShort(ms: Long): String {
-    val minutes = ((ms.coerceAtLeast(0) + 59_999) / 60_000).toInt()
-    return when {
-        minutes < 60 -> "$minutes мин"
-        minutes % 60 == 0 -> "${minutes / 60} ч"
-        else -> "${minutes / 60} ч ${minutes % 60} мин"
-    }
+/** Elapsed session clock shown inside the round button: 00:00:01. */
+fun formatElapsedClock(ms: Long): String {
+    val total = (ms.coerceAtLeast(0) / 1000)
+    val h = total / 3600
+    val m = (total % 3600) / 60
+    val s = total % 60
+    return String.format(Locale.US, "%02d:%02d:%02d", h, m, s)
 }
 
-fun daysLabel(days: Set<Int>): String {
-    if (days.size == 7) return "Каждый день"
+fun daysLabel(days: Set<Int>, s: AppStrings): String {
+    if (days.size == 7) return s.allDays
     val weekday = setOf(
         Calendar.MONDAY, Calendar.TUESDAY, Calendar.WEDNESDAY,
         Calendar.THURSDAY, Calendar.FRIDAY
     )
     val weekend = setOf(Calendar.SATURDAY, Calendar.SUNDAY)
-    if (days == weekday) return "Пн–Пт"
-    if (days == weekend) return "Сб–Вс"
+    if (days == weekday) return s.weekdays
+    if (days == weekend) return s.weekend
     val order = listOf(
-        Calendar.MONDAY to "Пн",
-        Calendar.TUESDAY to "Вт",
-        Calendar.WEDNESDAY to "Ср",
-        Calendar.THURSDAY to "Чт",
-        Calendar.FRIDAY to "Пт",
-        Calendar.SATURDAY to "Сб",
-        Calendar.SUNDAY to "Вс"
+        Calendar.MONDAY,
+        Calendar.TUESDAY,
+        Calendar.WEDNESDAY,
+        Calendar.THURSDAY,
+        Calendar.FRIDAY,
+        Calendar.SATURDAY,
+        Calendar.SUNDAY
     )
-    return order.filter { it.first in days }.joinToString(", ") { it.second }
+    return order.mapIndexedNotNull { index, day ->
+        if (day in days) s.weekdayShort.getOrNull(index) else null
+    }.joinToString(", ")
 }

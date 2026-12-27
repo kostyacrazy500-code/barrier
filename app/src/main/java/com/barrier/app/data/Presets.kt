@@ -11,10 +11,11 @@ data class Preset(
 
 object Presets {
     const val YOUTUBE = "com.google.android.youtube"
+    const val VK = "com.vkontakte.android"
 
     val ALL = listOf(
         Preset(
-            pkg = "com.vkontakte.android",
+            pkg = VK,
             name = "ВКонтакте",
             color = 0xFF4C75A3,
             letter = "VK",

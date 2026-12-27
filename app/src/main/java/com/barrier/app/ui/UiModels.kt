@@ -6,6 +6,8 @@ import com.barrier.app.data.AppRule
 import com.barrier.app.data.CustomTarget
 import com.barrier.app.data.InstalledApp
 import com.barrier.app.data.Presets
+import com.barrier.app.i18n.AppStrings
+import com.barrier.app.i18n.Strings
 
 /** A UI-friendly app entry (preset, custom app, or any installed app). */
 data class TargetApp(
@@ -38,7 +40,8 @@ fun colorForPackage(pkg: String): Color =
 fun buildTargets(
     installed: List<InstalledApp>,
     custom: List<CustomTarget> = emptyList(),
-    rules: List<AppRule> = emptyList()
+    rules: List<AppRule> = emptyList(),
+    strings: AppStrings = Strings.current
 ): List<TargetApp> {
     val byPkg = installed.associateBy { it.pkg }
     val seen = HashSet<String>()
@@ -50,7 +53,7 @@ fun buildTargets(
         val app = resolved?.let { byPkg[it] }
         TargetApp(
             pkg = pkg,
-            name = preset.name,
+            name = if (preset.pkg == Presets.VK) strings.vkName else preset.name,
             color = Color(preset.color),
             letter = preset.letter,
             icon = app?.icon,
@@ -92,11 +95,16 @@ fun buildTargets(
 fun targetFor(
     pkg: String,
     apps: List<InstalledApp>,
-    targets: List<TargetApp>
+    targets: List<TargetApp>,
+    strings: AppStrings = Strings.current
 ): TargetApp {
     targets.firstOrNull { it.pkg == pkg }?.let { return it }
     val app = apps.firstOrNull { it.pkg == pkg }
-    val name = app?.label ?: pkg.substringAfterLast('.')
+    val name = when {
+        pkg == Presets.VK -> strings.vkName
+        app != null -> app.label
+        else -> pkg.substringAfterLast('.')
+    }
     return TargetApp(
         pkg = pkg,
         name = name,
@@ -107,5 +115,9 @@ fun targetFor(
     )
 }
 
-fun appDisplayName(pkg: String, apps: List<InstalledApp>, targets: List<TargetApp>): String =
-    targetFor(pkg, apps, targets).name
+fun appDisplayName(
+    pkg: String,
+    apps: List<InstalledApp>,
+    targets: List<TargetApp>,
+    strings: AppStrings = Strings.current
+): String = targetFor(pkg, apps, targets, strings).name

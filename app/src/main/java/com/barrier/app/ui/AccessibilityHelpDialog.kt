@@ -37,9 +37,9 @@ import com.barrier.app.ui.theme.TextSecondary
 import com.barrier.app.ui.theme.TextTertiary
 
 /**
- * Shown on Android 13+ before sending the user to the accessibility settings.
- * Sideloaded apps get the system "restricted settings" gate; the menu item is
- * hidden in App info, so we explain exactly where to find it.
+ * Optional help shown from the onboarding link. Android 13+ blocks the
+ * accessibility service for apps installed outside a store ("restricted
+ * settings"); the menu item is hidden in App info, so we explain where it is.
  */
 @Composable
 fun AccessibilityHelpDialog(
@@ -47,6 +47,8 @@ fun AccessibilityHelpDialog(
     onOpenAppInfo: () -> Unit,
     onOpenAccessibility: () -> Unit
 ) {
+    val s = appStrings()
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -75,7 +77,7 @@ fun AccessibilityHelpDialog(
                     }
                     Spacer(Modifier.width(12.dp))
                     Text(
-                        "Разрешите доступ",
+                        s.helpTitle,
                         style = MaterialTheme.typography.headlineSmall,
                         color = TextPrimary
                     )
@@ -83,28 +85,26 @@ fun AccessibilityHelpDialog(
 
                 Spacer(Modifier.height(14.dp))
                 Text(
-                    "Android 13+ блокирует службу специальных возможностей для приложений, " +
-                        "установленных не из магазина. Это защита системы, а не вирус. " +
-                        "«Барьер» не имеет доступа в интернет и не собирает данные.",
+                    s.helpBody,
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextSecondary
                 )
 
                 Spacer(Modifier.height(18.dp))
-                Step(1, "Откройте «Настройки приложения».")
-                Step(2, "В правом верхнем углу нажмите ⋮ и выберите «Разрешить ограниченные настройки».")
-                Step(3, "Затем откройте «Специальные возможности» и включите «Барьер».")
+                Step(1, s.helpStep1)
+                Step(2, s.helpStep2)
+                Step(3, s.helpStep3)
 
                 Spacer(Modifier.height(20.dp))
-                PrimaryButton("Открыть настройки приложения", onOpenAppInfo)
+                PrimaryButton(s.helpOpenAppInfo, onOpenAppInfo)
                 Spacer(Modifier.height(8.dp))
-                OutlinedActionButton("Открыть специальные возможности", onOpenAccessibility)
+                OutlinedActionButton(s.helpOpenAccessibility, onOpenAccessibility)
                 Spacer(Modifier.height(4.dp))
                 TextButton(
                     onClick = onDismiss,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Закрыть", color = TextTertiary)
+                    Text(s.close, color = TextTertiary)
                 }
             }
         }

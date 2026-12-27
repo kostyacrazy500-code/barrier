@@ -3,7 +3,6 @@ package com.barrier.app.blocking
 import android.accessibilityservice.AccessibilityService
 import android.content.Context
 import android.content.res.ColorStateList
-import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
@@ -16,7 +15,6 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
-import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -25,18 +23,22 @@ import com.barrier.app.R
 import com.barrier.app.util.formatRemaining
 
 /**
- * Full-screen "app is blocked" screen drawn as an accessibility overlay.
+ * Compact "app is blocked" card drawn as a non-modal accessibility overlay.
  *
- * The main action gets the user out of the app. Unlocking is deliberately a
- * small grey link. The whole screen disappears by itself after three seconds;
- * opening the confirmation dialog pauses that invisible timer.
+ * The window is only as large as the card itself, is not focusable and is not
+ * touch-modal, so the status bar, navigation bar, gestures, hardware keys and
+ * every touch outside the card pass straight through to the phone. The card
+ * disappears by itself after three seconds; opening the confirmation pauses
+ * that invisible timer. Unlocking is confirmed inline inside the card.
  */
 class BlockOverlay(private val service: AccessibilityService) {
 
     private val wm = service.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val handler = Handler(Looper.getMainLooper())
 
-    private var root: FrameLayout? = null
+    private var root: LinearLayout? = null
+    private var body: LinearLayout? = null
+    private var confirm: LinearLayout? = null
     private var countdown: TextView? = null
     private var ticker: Runnable? = null
     private var autoHide: Runnable? = null
@@ -49,9 +51,11 @@ class BlockOverlay(private val service: AccessibilityService) {
         title: String,
         subtitle: String,
         until: Long?,
+        exitLabel: String,
         unlockLabel: String,
         confirmTitle: String,
         confirmMessage: String,
+        cancelLabel: String,
         icon: Drawable?,
         onUnlock: () -> Unit,
         onExit: () -> Unit,
@@ -60,34 +64,33 @@ class BlockOverlay(private val service: AccessibilityService) {
         hide()
         this.onExpired = onExpired
 
-        val rootView = FrameLayout(service).apply {
+        val card = LinearLayout(service).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(20), dp(20), dp(14))
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                intArrayOf(0xFF0B0F14.toInt(), 0xFF101B22.toInt(), 0xFF0A0D12.toInt())
-            )
-            isClickable = true
+                intArrayOf(0xFF1C2734.toInt(), 0xFF111821.toInt())
+            ).apply {
+                cornerRadius = dp(28).toFloat()
+                setStroke(dp(1), 0xFF344252.toInt())
+            }
+            elevation = dp(16).toFloat()
         }
-
-        val statusBar = systemBarHeight("status_bar_height")
-        val navBar = systemBarHeight("navigation_bar_height")
 
         val content = LinearLayout(service).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(dp(32), statusBar + dp(24), dp(32), dp(24))
         }
-        rootView.addView(
-            content,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-        )
+
+        // Header: app icon + title + status line.
+        val header = LinearLayout(service).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
 
         val iconWrap = FrameLayout(service).apply {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(0xFF16202B.toInt())
+                setColor(0xFF1A2618.toInt())
                 setStroke(dp(2), 0xFFB6F36B.toInt())
             }
         }
@@ -96,141 +99,150 @@ class BlockOverlay(private val service: AccessibilityService) {
         }
         iconWrap.addView(
             iconView,
-            FrameLayout.LayoutParams(dp(62), dp(62), Gravity.CENTER)
+            FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER)
         )
-        content.addView(
-            iconWrap,
-            LinearLayout.LayoutParams(dp(112), dp(112)).apply {
-                gravity = Gravity.CENTER_HORIZONTAL
-            }
-        )
+        header.addView(iconWrap, LinearLayout.LayoutParams(dp(54), dp(54)))
 
-        val titleView = TextView(service).apply {
-            text = title
-            setTextColor(0xFFF3F6F9.toInt())
-            textSize = 24f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            gravity = Gravity.CENTER
-            setLineSpacing(0f, 1.1f)
+        val textColumn = LinearLayout(service).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), 0, 0, 0)
         }
-        content.addView(
-            titleView,
+        textColumn.addView(
+            TextView(service).apply {
+                text = title
+                setTextColor(0xFFF2F5F8.toInt())
+                textSize = 17f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                maxLines = 2
+                setLineSpacing(0f, 1.1f)
+            },
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(28) }
+            )
         )
-
-        val subtitleView = TextView(service).apply {
-            text = subtitle
-            setTextColor(0xFF93A1B0.toInt())
-            textSize = 15f
-            gravity = Gravity.CENTER
-            setLineSpacing(0f, 1.25f)
-        }
-        content.addView(
-            subtitleView,
+        textColumn.addView(
+            TextView(service).apply {
+                text = subtitle
+                setTextColor(0xFF93A1B0.toInt())
+                textSize = 13f
+                setLineSpacing(0f, 1.2f)
+                setPadding(0, dp(3), 0, 0)
+            },
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(10) }
+            )
+        )
+        header.addView(
+            textColumn,
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        content.addView(
+            header,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
         )
 
         val countdownView = TextView(service).apply {
-            text = until?.let { formatRemaining(it - System.currentTimeMillis()) } ?: ""
             setTextColor(0xFFB6F36B.toInt())
-            textSize = 42f
+            textSize = 40f
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             gravity = Gravity.CENTER
-            if (until == null) visibility = View.GONE
+            setPadding(0, dp(16), 0, 0)
         }
-        content.addView(
-            countdownView,
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(18) }
-        )
-        countdown = countdownView
-
-        val bottom = LinearLayout(service).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(24), 0, dp(24), dp(24) + navBar)
-            gravity = Gravity.CENTER_HORIZONTAL
-        }
-        rootView.addView(
-            bottom,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM
+        if (until != null) {
+            countdownView.text = formatRemaining(until - System.currentTimeMillis())
+            content.addView(
+                countdownView,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
             )
-        )
+        }
+        countdown = if (until != null) countdownView else null
 
-        // Primary action: leave the blocked app. This is what almost everyone
-        // needs when the menu appears, so it is big, bright and first.
-        val primary = Button(service).apply {
-            text = "Выйти из приложения"
-            isAllCaps = false
+        // Primary action: get out of the blocked app.
+        val exitButton = TextView(service).apply {
+            text = exitLabel
             textSize = 16f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            gravity = Gravity.CENTER
             setTextColor(0xFF10160A.toInt())
             background = ripple(0xFFB6F36B.toInt(), dp(18))
-            backgroundTintList = null
-            stateListAnimator = null
-            gravity = Gravity.CENTER
-            minHeight = 0
-            minimumHeight = 0
-            setPadding(0, 0, 0, 0)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { onExit() }
         }
-        bottom.addView(
-            primary,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56))
+        content.addView(
+            exitButton,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(54)
+            ).apply { topMargin = dp(18) }
         )
-        primary.setOnClickListener { onExit() }
 
-        // Secondary action: small and grey on purpose. It only matters for the
-        // rare case when the user really wants to unlock right now.
-        val secondary = TextView(service).apply {
+        // Secondary action: small grey text; unlocking is confirmed inline.
+        val unlock = TextView(service).apply {
             text = unlockLabel
-            setTextColor(0xFF7B8998.toInt())
-            textSize = 13f
+            setTextColor(0xFF93A1B0.toInt())
+            textSize = 14f
             gravity = Gravity.CENTER
-            setPadding(dp(16), dp(16), dp(16), dp(10))
+            setPadding(dp(16), dp(13), dp(16), dp(6))
             isClickable = true
             setOnClickListener {
                 pauseAutoHide()
-                showConfirm(confirmTitle, confirmMessage, unlockLabel, onUnlock)
+                showConfirm(confirmTitle, confirmMessage, unlockLabel, cancelLabel, onUnlock)
             }
         }
-        bottom.addView(
-            secondary,
+        content.addView(
+            unlock,
             LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             )
         )
 
-        val lp = WindowManager.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-            PixelFormat.TRANSLUCENT
+        card.addView(
+            content,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
         )
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            lp.layoutInDisplayCutoutMode =
-                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        body = content
+
+        val dm = service.resources.displayMetrics
+        val width = minOf(dm.widthPixels - dp(32), dp(420)).coerceAtLeast(dp(240))
+        val lp = WindowManager.LayoutParams(
+            width,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.CENTER
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
         }
 
-        val added = runCatching { wm.addView(rootView, lp) }.isSuccess
-        if (!added) return
-        root = rootView
+        val added = runCatching { wm.addView(card, lp) }.isSuccess
+        if (!added) {
+            body = null
+            countdown = null
+            this.onExpired = null
+            return
+        }
+        root = card
 
-        // Invisible three-second timer. The user does not see a countdown for
-        // it and the menu simply goes away.
+        // Invisible three-second lifetime: the card simply goes away.
         autoExit = onExit
         scheduleAutoHide()
 
@@ -240,12 +252,12 @@ class BlockOverlay(private val service: AccessibilityService) {
                 override fun run() {
                     val left = target - System.currentTimeMillis()
                     if (left <= 0) {
-                        val callback = onExpired
+                        val callback = this@BlockOverlay.onExpired
                         hide()
-                        callback.invoke()
+                        callback?.invoke()
                         return
                     }
-                    countdownView.text = formatRemaining(left)
+                    countdown?.text = formatRemaining(left)
                     handler.postDelayed(this, 500)
                 }
             }
@@ -261,6 +273,8 @@ class BlockOverlay(private val service: AccessibilityService) {
         countdown = null
         autoExit = null
         onExpired = null
+        confirm = null
+        body = null
         root?.let { view ->
             runCatching { wm.removeView(view) }
         }
@@ -287,117 +301,105 @@ class BlockOverlay(private val service: AccessibilityService) {
         autoHide = null
     }
 
+    /** Replaces the card body with an inline confirmation (no fullscreen dim). */
     private fun showConfirm(
         title: String,
         message: String,
         confirmLabel: String,
+        cancelLabel: String,
         onConfirm: () -> Unit
     ) {
-        val rootView = root ?: return
-        if (rootView.findViewWithTag<View>(CONFIRM_TAG) != null) return
+        val card = root ?: return
+        if (confirm != null) return
+        pauseAutoHide()
 
-        val dim = FrameLayout(service).apply {
-            tag = CONFIRM_TAG
-            setBackgroundColor(0xE6000000.toInt())
-            isClickable = true
-            setOnClickListener {
-                rootView.removeView(this)
-                resumeAfterDialog()
-            }
-        }
-        rootView.addView(
-            dim,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-        )
-
-        val card = LinearLayout(service).apply {
+        val view = LinearLayout(service).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(24), dp(24), dp(24), dp(16))
-            background = GradientDrawable().apply {
-                setColor(0xFF161E28.toInt())
-                cornerRadius = dp(24).toFloat()
-                setStroke(dp(1), 0xFF2A3947.toInt())
-            }
+            setPadding(dp(4), dp(4), dp(4), dp(6))
             isClickable = true
-            elevation = dp(20).toFloat()
         }
 
-        val width = minOf(
-            service.resources.displayMetrics.widthPixels - dp(56),
-            dp(420)
-        )
-        dim.addView(
-            card,
-            FrameLayout.LayoutParams(
-                width,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.CENTER
-            )
-        )
-
-        card.addView(TextView(service).apply {
+        view.addView(TextView(service).apply {
             text = title
-            setTextColor(0xFFF3F6F9.toInt())
-            textSize = 20f
+            setTextColor(0xFFF2F5F8.toInt())
+            textSize = 19f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         })
-
-        card.addView(TextView(service).apply {
+        view.addView(TextView(service).apply {
             text = message
             setTextColor(0xFF93A1B0.toInt())
             textSize = 14f
             setLineSpacing(0f, 1.25f)
-            setPadding(0, dp(10), 0, dp(22))
+            setPadding(0, dp(10), 0, dp(18))
         })
 
-        val row = LinearLayout(service).apply {
+        val actions = LinearLayout(service).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END
         }
 
-        val cancel = TextView(service).apply {
-            text = "Отмена"
+        val cancelView = TextView(service).apply {
+            text = cancelLabel
             setTextColor(0xFF9AA8B7.toInt())
-            textSize = 15f
+            textSize = 14f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            setPadding(dp(14), dp(10), dp(14), dp(10))
+            setPadding(dp(16), dp(11), dp(16), dp(11))
             isClickable = true
-            setOnClickListener {
-                rootView.removeView(dim)
-                resumeAfterDialog()
-            }
+            setOnClickListener { closeConfirm() }
         }
-        row.addView(cancel)
+        actions.addView(
+            cancelView,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { rightMargin = dp(6) }
+        )
 
-        val confirm = TextView(service).apply {
+        val confirmView = TextView(service).apply {
             text = confirmLabel
-            setTextColor(0xFFFF8A8A.toInt())
-            textSize = 15f
+            setTextColor(0xFF10160A.toInt())
+            textSize = 14f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            setPadding(dp(14), dp(10), dp(4), dp(10))
+            gravity = Gravity.CENTER
+            setPadding(dp(18), dp(11), dp(18), dp(11))
+            background = ripple(0xFFFF9A8A.toInt(), dp(14))
             isClickable = true
-            setOnClickListener {
-                rootView.removeView(dim)
-                onConfirm()
-            }
+            setOnClickListener { onConfirm() }
         }
-        row.addView(confirm)
+        actions.addView(
+            confirmView,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        )
 
-        card.addView(
-            row,
+        view.addView(
+            actions,
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             )
         )
+
+        body?.visibility = View.GONE
+        card.addView(
+            view,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        )
+        confirm = view
     }
 
-    /** After closing the dialog the menu gets its three seconds again. */
-    private fun resumeAfterDialog() {
-        if (root == null || autoHide != null) return
+    /** Back from the inline confirmation: restore body and give it 3s again. */
+    private fun closeConfirm() {
+        val card = root ?: return
+        val view = confirm ?: return
+        confirm = null
+        card.removeView(view)
+        body?.visibility = View.VISIBLE
         scheduleAutoHide()
     }
 
@@ -412,13 +414,7 @@ class BlockOverlay(private val service: AccessibilityService) {
     private fun dp(value: Int): Int =
         (value * service.resources.displayMetrics.density).toInt()
 
-    private fun systemBarHeight(name: String): Int {
-        val id = service.resources.getIdentifier(name, "dimen", "android")
-        return if (id > 0) service.resources.getDimensionPixelSize(id) else 0
-    }
-
     private companion object {
-        const val CONFIRM_TAG = "barrier_confirm"
         const val AUTO_HIDE_MS = 3_000L
     }
 }

@@ -3,9 +3,11 @@ package com.barrier.app.data
 import android.content.Context
 import android.content.SharedPreferences
 import android.provider.Settings
+import com.barrier.app.i18n.AppLanguage
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Locale
 
 /**
  * Single source of truth for block rules. Lives in the app process, so the UI and
@@ -20,6 +22,10 @@ object BlockStore {
     private const val KEY_AGGRESSIVE = "aggressive_shorts"
     private const val KEY_PAUSED = "paused_schedules"
     private const val KEY_ENABLED = "blocking_enabled"
+    private const val KEY_STARTED = "protection_started_at"
+    private const val KEY_LANGUAGE = "app_language"
+    private const val KEY_BATTERY_PROMPT_DONE = "battery_prompt_done"
+    private const val KEY_NOTIF_ASKED = "notifications_asked"
     private const val KEY_LAST_ALIVE = "service_last_alive"
     private const val KEY_LAST_BATTERY = "service_last_battery"
     private const val KEY_LOW_BATTERY = "battery_low_risk"
@@ -52,6 +58,13 @@ object BlockStore {
 
     /** Master switch: when false nothing is blocked until the user turns it back on. */
     val blockingEnabled = MutableStateFlow(true)
+
+    /** When the current protection session started (wall clock), 0 when not active. */
+    val protectionStartedAt = MutableStateFlow(0L)
+
+    /** Selected UI language, persisted by language code. */
+    val language = MutableStateFlow(AppLanguage.RU)
+
     private val paused = MutableStateFlow<Map<String, Long>>(emptyMap())
 
     @Synchronized
@@ -64,9 +77,26 @@ object BlockStore {
         schedules.value = parseSchedules(prefs.getString(KEY_SCHEDULES, null))
         shortsEnabled.value = prefs.getBoolean(KEY_SHORTS, true)
         aggressiveShorts.value = prefs.getBoolean(KEY_AGGRESSIVE, false)
-        blockingEnabled.value = prefs.getBoolean(KEY_ENABLED, true)
+        // Fresh installs start with protection off: the round button turns
+        // everything on in one tap. Existing users keep their enabled state.
+        blockingEnabled.value = prefs.getBoolean(KEY_ENABLED, false)
+        language.value = AppLanguage.fromCode(prefs.getString(KEY_LANGUAGE, null))
+            ?: AppLanguage.detect(Locale.getDefault())
         paused.value = parsePaused(prefs.getString(KEY_PAUSED, null))
+        protectionStartedAt.value = prefs.getLong(KEY_STARTED, 0L)
         loaded = true
+        if (blockingEnabled.value && protectionStartedAt.value <= 0L) {
+            // Upgrade from a build without the timer: start from the oldest
+            // active rule, or from now for a schedule-only setup.
+            val now = System.currentTimeMillis()
+            val oldest = rules.value
+                .filter { it.isActive(now) }
+                .minOfOrNull { it.createdAt }
+                ?.takeIf { it > 0L }
+            protectionStartedAt.value = oldest ?: now
+            prefs.edit().putLong(KEY_STARTED, protectionStartedAt.value).apply()
+        }
+        normalizeProtectionClock()
     }
 
     @Synchronized
@@ -74,6 +104,7 @@ object BlockStore {
         val now = System.currentTimeMillis()
         rules.value = rules.value.filterNot { it.pkg == pkg } + AppRule(pkg, until, now)
         saveRules()
+        normalizeProtectionClock(now)
     }
 
     @Synchronized
@@ -82,6 +113,7 @@ object BlockStore {
         if (next.size != rules.value.size) {
             rules.value = next
             saveRules()
+            normalizeProtectionClock()
         }
     }
 
@@ -101,7 +133,42 @@ object BlockStore {
         }
         rules.value = byPkg.values.toList()
         saveRules()
+        normalizeProtectionClock(now)
     }
+
+    /**
+     * One tap on the round button: protection on and every package in the list
+     * blocked until the user turns it off. The timer starts now.
+     */
+    @Synchronized
+    fun enableAll(packages: Collection<String>) {
+        val now = System.currentTimeMillis()
+        blockingEnabled.value = true
+        if (protectionStartedAt.value <= 0L) protectionStartedAt.value = now
+        if (packages.isNotEmpty()) {
+            val byPkg = LinkedHashMap<String, AppRule>()
+            rules.value.forEach { byPkg[it.pkg] = it }
+            packages.forEach { pkg ->
+                val old = byPkg[pkg]
+                byPkg[pkg] = AppRule(pkg, null, old?.createdAt ?: now)
+            }
+            rules.value = byPkg.values.toList()
+            saveRules()
+        }
+        prefs.edit()
+            .putBoolean(KEY_ENABLED, true)
+            .putLong(KEY_STARTED, protectionStartedAt.value)
+            .apply()
+        normalizeProtectionClock(now)
+    }
+
+    /** True when the round button is "on": protection is enabled and has something to enforce. */
+    @Synchronized
+    fun isProtectionOn(now: Long = System.currentTimeMillis()): Boolean =
+        blockingEnabled.value && (
+            rules.value.any { it.isActive(now) } ||
+                schedules.value.any { it.enabled }
+            )
 
     /** Remembers an app picked via "Другое приложение" forever. */
     @Synchronized
@@ -129,6 +196,8 @@ object BlockStore {
         if (index >= 0) list[index] = schedule else list.add(schedule)
         schedules.value = list
         saveSchedules()
+        if (schedule.enabled) ensureBlockingEnabled()
+        normalizeProtectionClock()
     }
 
     @Synchronized
@@ -137,6 +206,7 @@ object BlockStore {
         paused.value = paused.value - id
         saveSchedules()
         savePaused()
+        normalizeProtectionClock()
     }
 
     @Synchronized
@@ -145,6 +215,16 @@ object BlockStore {
             if (it.id == id) it.copy(enabled = enabled) else it
         }
         saveSchedules()
+        if (enabled) ensureBlockingEnabled()
+        normalizeProtectionClock()
+    }
+
+    /** A schedule or a manual rule implies protection is enabled. */
+    private fun ensureBlockingEnabled() {
+        if (!blockingEnabled.value) {
+            blockingEnabled.value = true
+            prefs.edit().putBoolean(KEY_ENABLED, true).apply()
+        }
     }
 
     @Synchronized
@@ -159,18 +239,53 @@ object BlockStore {
         prefs.edit().putBoolean(KEY_AGGRESSIVE, enabled).apply()
     }
 
+    @Synchronized
+    fun setLanguage(language: AppLanguage) {
+        this.language.value = language
+        prefs.edit().putString(KEY_LANGUAGE, language.code).apply()
+    }
+
+    // ------------------------------------------------------------ one-time setup
+
+    fun batteryPromptDone(): Boolean =
+        if (loaded) prefs.getBoolean(KEY_BATTERY_PROMPT_DONE, false) else true
+
+    @Synchronized
+    fun markBatteryPromptDone() {
+        if (loaded) prefs.edit().putBoolean(KEY_BATTERY_PROMPT_DONE, true).apply()
+    }
+
+    fun notificationsAsked(): Boolean =
+        if (loaded) prefs.getBoolean(KEY_NOTIF_ASKED, false) else true
+
+    @Synchronized
+    fun markNotificationsAsked() {
+        if (loaded) prefs.edit().putBoolean(KEY_NOTIF_ASKED, true).apply()
+    }
+
     // ------------------------------------------------------------ master switch
 
     @Synchronized
     fun setBlockingEnabled(enabled: Boolean) {
         blockingEnabled.value = enabled
-        prefs.edit().putBoolean(KEY_ENABLED, enabled).apply()
+        if (enabled) {
+            if (protectionStartedAt.value <= 0L) {
+                protectionStartedAt.value = System.currentTimeMillis()
+            }
+        } else {
+            protectionStartedAt.value = 0L
+        }
+        prefs.edit()
+            .putBoolean(KEY_ENABLED, enabled)
+            .putLong(KEY_STARTED, protectionStartedAt.value)
+            .apply()
+        normalizeProtectionClock()
     }
 
     /**
-     * One-tap kill switch: drops every rule, schedule and pause, and turns the
-     * master switch off. The user can turn blocking back on later; the old
-     * rules are gone on purpose so nothing resumes unexpectedly.
+     * One-tap kill switch: drops every rule, schedule and pause, turns the
+     * master switch off and resets the elapsed timer. Custom apps stay in the
+     * list forever.
      */
     @Synchronized
     fun disableAllBlocking() {
@@ -178,13 +293,31 @@ object BlockStore {
         schedules.value = emptyList()
         paused.value = emptyMap()
         blockingEnabled.value = false
+        protectionStartedAt.value = 0L
         prefs.edit()
             .putString(KEY_RULES, "[]")
             .putString(KEY_SCHEDULES, "[]")
             .putString(KEY_PAUSED, "{}")
             .putBoolean(KEY_ENABLED, false)
+            .putLong(KEY_STARTED, 0L)
             .putBoolean(KEY_LOW_BATTERY, false)
             .apply()
+    }
+
+    /** Keeps the timer consistent after any rule/schedule change. */
+    private fun normalizeProtectionClock(now: Long = System.currentTimeMillis()) {
+        if (!loaded) return
+        val active = isProtectionOn(now)
+        val start = protectionStartedAt.value
+        if (active) {
+            if (start <= 0L) {
+                protectionStartedAt.value = now
+                prefs.edit().putLong(KEY_STARTED, now).apply()
+            }
+        } else if (start != 0L) {
+            protectionStartedAt.value = 0L
+            prefs.edit().putLong(KEY_STARTED, 0L).apply()
+        }
     }
 
     /** How many apps are blocked right now, counting manual rules and schedules. */
@@ -276,7 +409,6 @@ object BlockStore {
         return last > 0 && now - last < SERVICE_ALIVE_WINDOW_MS
     }
 
-
     @Synchronized
     fun pauseSchedule(id: String, until: Long) {
         paused.value = paused.value + (id to until)
@@ -299,6 +431,7 @@ object BlockStore {
             paused.value = activePauses
             savePaused()
         }
+        normalizeProtectionClock(now)
     }
 
     private fun saveRules() {

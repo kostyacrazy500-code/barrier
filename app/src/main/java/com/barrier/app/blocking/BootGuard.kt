@@ -11,8 +11,10 @@ import com.barrier.app.util.isAccessibilityEnabled
  * 1. If the phone shut down because its battery was empty, the blocking is
  *    turned off. A deliberate power-off keeps the rules, so protection is
  *    still there after an ordinary restart.
- * 2. If the accessibility service did not come back, the user gets a
- *    notification: Android does not allow an app to re-enable it silently.
+ * 2. If protection is on, the keep-alive service and its ongoing notification
+ *    are restored. If the accessibility service did not come back, the user
+ *    gets a notification: Android does not allow an app to re-enable it
+ *    silently.
  */
 object BootGuard {
 
@@ -31,14 +33,19 @@ object BootGuard {
                 BlockStore.schedules.value.isNotEmpty()
             BlockStore.disableAllBlocking()
             BlockAccessibilityService.hideNow()
+            BarrierKeepAliveService.stop(context)
             BarrierNotifications.cancelOngoing(context)
+            BarrierNotifications.cancelServiceOff(context)
             if (hadBlocking) BarrierNotifications.showDrainedReset(context)
         }
 
         BlockStore.markBootGuardHandled()
 
-        if (!drained && !isAccessibilityEnabled(context)) {
-            BarrierNotifications.showServiceOff(context, afterDrain = false)
+        if (!drained) {
+            ProtectionRuntime.sync(context)
+            if (BlockStore.isProtectionOn() && !isAccessibilityEnabled(context)) {
+                BarrierNotifications.showServiceOff(context)
+            }
         }
     }
 }

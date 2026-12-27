@@ -31,14 +31,8 @@ import com.barrier.app.ui.theme.TextSecondary
 import com.barrier.app.ui.theme.TextTertiary
 import com.barrier.app.util.formatRemaining
 
-private val durations = listOf(
-    "15 мин" to 15L * 60_000,
-    "30 мин" to 30L * 60_000,
-    "1 час" to 60L * 60_000,
-    "2 часа" to 120L * 60_000,
-    "4 часа" to 240L * 60_000,
-    "8 часов" to 480L * 60_000
-)
+/** Minutes for the six quick-duration chips, paired with localized labels. */
+private val durationMinutes = listOf(15L, 30L, 60L, 120L, 240L, 480L)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -51,7 +45,11 @@ fun AppActionSheet(
     onBlockForever: () -> Unit,
     onUnblock: () -> Unit
 ) {
+    val s = appStrings()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val durations = durationMinutes.mapIndexed { index, minutes ->
+        s.durationShort.getOrElse(index) { "$minutes" } to minutes * 60_000L
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -75,9 +73,9 @@ fun AppActionSheet(
                     Spacer(Modifier.height(2.dp))
                     val until = activeRule?.until
                     val status = when {
-                        activeRule == null -> "Выберите время или заблокируйте сразу"
-                        until == null -> "Заблокировано, пока вы не отключите"
-                        else -> "Осталось ${formatRemaining(until - now)}"
+                        activeRule == null -> s.sheetChooseTime
+                        until == null -> s.sheetBlockedForever
+                        else -> s.sheetRemaining(formatRemaining(until - now))
                     }
                     Text(
                         text = status,
@@ -89,7 +87,7 @@ fun AppActionSheet(
 
             Spacer(Modifier.height(24.dp))
             Text(
-                "НА ВРЕМЯ",
+                s.sheetForTime,
                 style = MaterialTheme.typography.labelMedium,
                 color = TextTertiary
             )
@@ -111,13 +109,13 @@ fun AppActionSheet(
 
             Spacer(Modifier.height(18.dp))
             PrimaryButton(
-                text = "Заблокировать",
+                text = s.blockButton,
                 onClick = onBlockForever,
                 icon = Icons.Rounded.Lock
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                "До ручного снятия блокировки.",
+                s.sheetUntilManual,
                 style = MaterialTheme.typography.bodySmall,
                 color = TextTertiary
             )
@@ -129,7 +127,7 @@ fun AppActionSheet(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        "Снять блокировку",
+                        s.unblockButton,
                         color = Danger,
                         style = MaterialTheme.typography.labelLarge
                     )
@@ -138,7 +136,7 @@ fun AppActionSheet(
 
             Spacer(Modifier.height(10.dp))
             Text(
-                "Блокировка на время снимется автоматически.",
+                s.sheetAutoUnblockNote,
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextTertiary
             )

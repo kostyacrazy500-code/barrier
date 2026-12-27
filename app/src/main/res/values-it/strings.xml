@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Barrier</string>
+    <string name="service_label">Barrier — blocco app</string>
+    <string name="accessibility_summary">Blocca le app selezionate e gli Shorts di YouTube</string>
+    <string name="accessibility_description">Barrier usa il servizio di accessibilità per vedere quale app è aperta e mostrare la schermata di blocco. Nessun dato viene inviato: tutto resta sul dispositivo.</string>
+</resources>
